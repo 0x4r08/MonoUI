@@ -1,0 +1,21 @@
+# Gradle
+.gradle/
+build/
+**/build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+
+# Local device backup artifacts
+backup_moto_theme.txt
+scripts/backup_moto_theme.txt
+
+# Captures & logs
+captures/
+*.log
+*.hprof
