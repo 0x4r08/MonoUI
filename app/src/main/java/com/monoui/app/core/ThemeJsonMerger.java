@@ -1,0 +1,149 @@
+package com.monoui.app.core;
+
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Pure JVM JSON manipulation for the Motorola theme customization setting.
+ * Preserves every unrelated key while writing only the MonoUI-managed keys.
+ */
+public final class ThemeJsonMerger {
+
+    public static final String KEY_SYSTEM_PALETTE = "android.theme.customization.system_palette";
+    public static final String KEY_THEME_STYLE = "android.theme.customization.theme_style";
+    public static final String KEY_COLOR_SOURCE = "android.theme.customization.color_source";
+    public static final String KEY_TIMESTAMP = "_applied_timestamp";
+
+    private static final String COLOR_SOURCE_PRESET = "preset";
+    private static final String DEFAULT_HEX = "FFFFFF";
+    private static final Pattern HEX_PATTERN = Pattern.compile("^[0-9A-F]{6}$");
+
+    private ThemeJsonMerger() {
+    }
+
+    /**
+     * Trims, strips a single leading '#', uppercases, and validates strictly as 6 hex digits.
+     *
+     * @throws IllegalArgumentException if the input is null or not a valid 6-digit hex color
+     */
+    public static String normalizeHex(String rawHex) {
+        if (rawHex == null) {
+            throw new IllegalArgumentException("Hex color must not be null");
+        }
+        String trimmed = trimWhitespace(rawHex);
+        String candidate = trimmed.startsWith("#") ? trimmed.substring(1) : trimmed;
+        String normalized = candidate.toUpperCase(Locale.US);
+        if (!HEX_PATTERN.matcher(normalized).matches()) {
+            throw new IllegalArgumentException("Invalid hex color: " + rawHex);
+        }
+        return normalized;
+    }
+
+    /**
+     * Merges the MonoUI palette, style, color source, and timestamp into the existing JSON object,
+     * preserving all unrelated keys. Invalid hex is rejected before any JSON is produced.
+     */
+    public static String merge(String existingJson, String hexColor, ThemeStyle style, long timestampMillis) {
+        String normalizedHex = normalizeHex(hexColor);
+        ThemeStyle safeStyle = style != null ? style : ThemeStyle.MONOCHROMATIC;
+        JSONObject root = parseObject(existingJson);
+        try {
+            root.put(KEY_SYSTEM_PALETTE, normalizedHex);
+            root.put(KEY_THEME_STYLE, safeStyle.name());
+            root.put(KEY_COLOR_SOURCE, COLOR_SOURCE_PRESET);
+        } catch (JSONException e) {
+            throw new IllegalStateException("Failed to write theme color keys", e);
+        }
+        putTimestamp(root, timestampMillis);
+        return root.toString();
+    }
+
+    /**
+     * Restores every key from a backup verbatim and bumps the timestamp so SystemUI reloads.
+     */
+    public static String restoreBackup(String backupJson, long timestampMillis) {
+        JSONObject root = parseObject(backupJson);
+        putTimestamp(root, timestampMillis);
+        return root.toString();
+    }
+
+    /**
+     * Removes only the three color keys and records a fresh timestamp, leaving all other keys intact.
+     */
+    public static String stripColorKeys(String existingJson, long timestampMillis) {
+        JSONObject root = parseObject(existingJson);
+        root.remove(KEY_SYSTEM_PALETTE);
+        root.remove(KEY_THEME_STYLE);
+        root.remove(KEY_COLOR_SOURCE);
+        putTimestamp(root, timestampMillis);
+        return root.toString();
+    }
+
+    /**
+     * Reads the stored theme style; missing, malformed, or unknown values yield MONOCHROMATIC.
+     */
+    public static ThemeStyle extractStyle(String existingJson) {
+        JSONObject root = parseObject(existingJson);
+        if (!root.has(KEY_THEME_STYLE) || root.isNull(KEY_THEME_STYLE)) {
+            return ThemeStyle.MONOCHROMATIC;
+        }
+        try {
+            return ThemeStyle.fromString(root.getString(KEY_THEME_STYLE));
+        } catch (JSONException e) {
+            return ThemeStyle.MONOCHROMATIC;
+        }
+    }
+
+    /**
+     * Reads the stored system palette normalized to 6 uppercase hex digits; defaults to FFFFFF.
+     */
+    public static String extractPalette(String existingJson) {
+        JSONObject root = parseObject(existingJson);
+        if (!root.has(KEY_SYSTEM_PALETTE) || root.isNull(KEY_SYSTEM_PALETTE)) {
+            return DEFAULT_HEX;
+        }
+        try {
+            return normalizeHex(root.getString(KEY_SYSTEM_PALETTE));
+        } catch (JSONException | IllegalArgumentException e) {
+            return DEFAULT_HEX;
+        }
+    }
+
+    private static JSONObject parseObject(String rawJson) {
+        if (rawJson == null || trimWhitespace(rawJson).isEmpty()) {
+            return new JSONObject();
+        }
+        try {
+            return new JSONObject(rawJson);
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    /**
+     * Trims Unicode whitespace only. Unlike {@link String#trim()}, this does not silently strip
+     * control characters such as NUL, so malformed hex payloads stay rejected.
+     */
+    private static String trimWhitespace(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && Character.isWhitespace(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && Character.isWhitespace(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static void putTimestamp(JSONObject root, long timestampMillis) {
+        try {
+            root.put(KEY_TIMESTAMP, timestampMillis);
+        } catch (JSONException e) {
+            throw new IllegalStateException("Failed to write applied timestamp", e);
+        }
+    }
+}
