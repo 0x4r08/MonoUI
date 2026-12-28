@@ -45,7 +45,7 @@ assert_no_pattern() {
 start_app() {
     local output=""
     output="$("$ADB" shell am start -W -n "$COMPONENT" 2>&1 | tr -d '\r')"
-    if printf '%s\n' "$output" | grep -qE '^Error:'; then
+    if printf '%s\n' "$output" | grep -qE '^Error'; then
         fail "Failed to launch ${COMPONENT}: ${output}"
     fi
 }

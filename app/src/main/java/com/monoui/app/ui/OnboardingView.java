@@ -100,7 +100,7 @@ public final class OnboardingView extends ScrollView {
         TextView command = new TextView(context);
         command.setText(ADB_COMMAND);
         command.setTextColor(UiFactory.COLOR_TEXT);
-        command.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        command.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(context, 13f));
         command.setTypeface(Typeface.MONOSPACE);
         command.setTextIsSelectable(true);
         command.setHorizontallyScrolling(false);

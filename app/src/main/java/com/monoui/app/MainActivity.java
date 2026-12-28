@@ -81,7 +81,6 @@ public class MainActivity extends Activity {
 
     private static final int RIPPLE_LIGHT = 0x33FFFFFF;
 
-    private FrameLayout root;
     private ScrollView mainScroll;
     private OnboardingView onboardingView;
     private PreviewCard previewCard;
@@ -110,7 +109,7 @@ public class MainActivity extends Activity {
         buildMainContent();
         onboardingView = new OnboardingView(this, this::onVerifyPermissionClicked);
 
-        root = new FrameLayout(this);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(UiFactory.COLOR_BG);
         root.addView(mainScroll, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -323,10 +322,10 @@ public class MainActivity extends Activity {
         hexInput.setSingleLine(true);
         hexInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
         hexInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(7) });
-        hexInput.setHint("6-digit hex, e.g. FF00AA");
+        hexInput.setHint("6-digit hex (FFFFFF)");
         hexInput.setHintTextColor(UiFactory.COLOR_TEXT_SECONDARY);
         hexInput.setTextColor(UiFactory.COLOR_TEXT);
-        hexInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        hexInput.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(this, 18f));
         hexInput.setTypeface(Typeface.MONOSPACE);
         hexInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         hexInput.setMinimumHeight(UiFactory.dp(this, MIN_TOUCH_DP));

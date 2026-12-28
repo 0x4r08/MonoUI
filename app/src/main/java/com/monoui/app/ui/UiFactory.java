@@ -95,11 +95,12 @@ public final class UiFactory {
         Button button = new Button(context);
         button.setText(text);
         button.setTextColor(textColor);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(context, 14f));
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
-        button.setPadding(dp(context, 16f), dp(context, 12f), dp(context, 16f), dp(context, 12f));
+        button.setPadding(dp(context, 12f), dp(context, 12f), dp(context, 12f), dp(context, 12f));
         button.setStateListAnimator(null);
         return button;
     }
@@ -108,7 +109,7 @@ public final class UiFactory {
         TextView label = new TextView(context);
         label.setText(text);
         label.setTextColor(COLOR_TEXT_SECONDARY);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(context, 12f));
         label.setLetterSpacing(0.08f);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setAllCaps(true);
@@ -119,7 +120,7 @@ public final class UiFactory {
         TextView view = new TextView(context);
         view.setText(value);
         view.setTextColor(color);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(context, sizeSp));
         if (medium) {
             view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         }
@@ -133,7 +134,7 @@ public final class UiFactory {
         chip.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
         chip.setPadding(dp(context, 16f), dp(context, 10f), dp(context, 16f), dp(context, 10f));
         chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(context, 13f));
         return chip;
     }
 
@@ -152,18 +153,19 @@ public final class UiFactory {
     public static void tintSwitch(Switch switchView, int accent) {
         int alphaAccent = (accent & 0x00FFFFFF) | (0x66 << 24);
         int[][] thumbStates = new int[][] {
-            new int[] { android.R.attr.state_checked },
             new int[] { -android.R.attr.state_enabled },
+            new int[] { android.R.attr.state_checked },
             new int[] {}
         };
-        int[] thumbColors = new int[] { accent, COLOR_THUMB_UNCHECKED, COLOR_THUMB_UNCHECKED };
+        int[] thumbColors = new int[] { COLOR_THUMB_UNCHECKED, accent, COLOR_THUMB_UNCHECKED };
         switchView.setThumbTintList(new ColorStateList(thumbStates, thumbColors));
 
         int[][] trackStates = new int[][] {
+            new int[] { -android.R.attr.state_enabled },
             new int[] { android.R.attr.state_checked },
             new int[] {}
         };
-        int[] trackColors = new int[] { alphaAccent, COLOR_TRACK_UNCHECKED };
+        int[] trackColors = new int[] { COLOR_TRACK_UNCHECKED, alphaAccent, COLOR_TRACK_UNCHECKED };
         switchView.setTrackTintList(new ColorStateList(trackStates, trackColors));
 
         switchView.setMinimumHeight(dp(switchView.getContext(), TOUCH_TARGET_DP));
