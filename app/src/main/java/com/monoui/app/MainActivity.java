@@ -1,12 +1,14 @@
 package com.monoui.app;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -35,6 +37,7 @@ import com.monoui.app.core.PresetStore;
 import com.monoui.app.core.ThemeEngine;
 import com.monoui.app.core.ThemeJsonMerger;
 import com.monoui.app.core.ThemeStyle;
+import com.monoui.app.grant.ShizukuGranter;
 import com.monoui.app.ui.OnboardingView;
 import com.monoui.app.ui.PreviewCard;
 import com.monoui.app.ui.UiFactory;
@@ -91,6 +94,7 @@ public class MainActivity extends Activity {
     private TextView hexError;
     private Button applyButton;
     private Switch grayscaleSwitch;
+    private ShizukuGranter shizukuGranter;
     private final List<TextView> styleChips = new ArrayList<>();
 
     private ThemeStyle selectedStyle = ThemeStyle.MONOCHROMATIC;
@@ -109,7 +113,39 @@ public class MainActivity extends Activity {
         }
 
         buildMainContent();
-        onboardingView = new OnboardingView(this, this::onVerifyPermissionClicked);
+        onboardingView = new OnboardingView(this, new OnboardingView.Listener() {
+            @Override
+            public void onOpenShizuku() {
+                openShizuku();
+            }
+
+            @Override
+            public void onGrantViaShizuku() {
+                onGrantViaShizukuClicked();
+            }
+
+            @Override
+            public void onVerifyPermission() {
+                onVerifyPermissionClicked();
+            }
+        });
+        shizukuGranter = new ShizukuGranter(this, new ShizukuGranter.Callback() {
+            @Override
+            public void onShizukuStateChanged() {
+                refreshShizukuUi();
+            }
+
+            @Override
+            public void onGrantFinished(boolean success, String message) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                if (success) {
+                    syncUiState();
+                } else {
+                    refreshShizukuUi();
+                }
+            }
+        });
+        shizukuGranter.init();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(UiFactory.COLOR_BG);
@@ -596,6 +632,64 @@ public class MainActivity extends Activity {
         isSyncingUi = false;
         revalidateAndPreview();
         refreshStatusPill();
+        refreshShizukuUi();
+    }
+
+    private void refreshShizukuUi() {
+        if (shizukuGranter == null || onboardingView == null) {
+            return;
+        }
+        onboardingView.updateShizukuState(
+            shizukuGranter.isShizukuInstalled(),
+            shizukuGranter.isShizukuRunning(),
+            shizukuGranter.hasShizukuPermission());
+    }
+
+    private void onGrantViaShizukuClicked() {
+        if (shizukuGranter == null) {
+            return;
+        }
+        if (!shizukuGranter.isShizukuRunning()) {
+            boolean installed = shizukuGranter.isShizukuInstalled();
+            Toast.makeText(
+                this,
+                installed
+                    ? "Open Shizuku and start the service, then return and tap Grant again"
+                    : "Install Shizuku first, start it, then return and tap Grant",
+                Toast.LENGTH_LONG).show();
+            openShizuku();
+            return;
+        }
+        shizukuGranter.requestGrant();
+    }
+
+    private void openShizuku() {
+        Intent launch = getPackageManager()
+            .getLaunchIntentForPackage(ShizukuGranter.SHIZUKU_PACKAGE);
+        if (launch != null) {
+            try {
+                startActivity(launch);
+                return;
+            } catch (ActivityNotFoundException ignored) {
+                // Fall through to the download page.
+            }
+        }
+        try {
+            startActivity(new Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("market://details?id=" + ShizukuGranter.SHIZUKU_PACKAGE)));
+            return;
+        } catch (ActivityNotFoundException ignored) {
+            // No Play Store; fall through to the web download page.
+        }
+        try {
+            startActivity(new Intent(
+                Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(
+                this, "Open shizuku.rikka.app/download to install Shizuku",
+                Toast.LENGTH_LONG).show();
+        }
     }
 
     private void handlePermissionLoss() {
@@ -610,6 +704,7 @@ public class MainActivity extends Activity {
         mainScroll.setVisibility(View.GONE);
         onboardingView.setVisibility(View.VISIBLE);
         refreshStatusPill();
+        refreshShizukuUi();
     }
 
     private void onVerifyPermissionClicked() {
@@ -636,6 +731,14 @@ public class MainActivity extends Activity {
         // A Quick Settings tile can bring an already-visible task back to the front;
         // re-sync so the onboarding gate reacts to a missing/revoked permission.
         syncUiState();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (shizukuGranter != null) {
+            shizukuGranter.destroy();
+        }
+        super.onDestroy();
     }
 
     @Override

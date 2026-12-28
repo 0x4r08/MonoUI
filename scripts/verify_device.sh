@@ -100,7 +100,7 @@ log "Relaunch with WRITE_SECURE_SETTINGS: zero SecurityException, zero crashes."
 cat <<CHECKLIST
 
 [MonoUI] On-device verification checklist:
-  [ ] MonoUI opens to the theme studio (the onboarding permission card is gone).
+  [ ] With a normal install, onboarding offers "Grant via Shizuku" (one on-screen permission prompt, no ADB); ADB remains under Advanced.
   [ ] Header status pill shows MONO ON / MONO OFF and updates after each change.
   [ ] Tap "Pure Monochrome", "Stealth Dark", and "Muted Slate": Quick Settings and Settings switches adopt the palette.
   [ ] Type an invalid hex value: red border + inline error appear, Apply is disabled; valid hex restores live preview.

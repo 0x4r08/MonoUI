@@ -32,3 +32,9 @@
     public void onTileAdded();
     public void onTileRemoved();
 }
+
+# Shizuku on-device grant flow: the client library uses reflection/binder helpers,
+# and Shizuku instantiates ShizukuGrantService by class name in a separate process.
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-keep class com.monoui.app.grant.** { *; }
