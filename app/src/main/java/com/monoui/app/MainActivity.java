@@ -1,6 +1,7 @@
 package com.monoui.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -48,6 +49,7 @@ public class MainActivity extends Activity {
 
     private static final String STATE_HEX = "state_hex";
     private static final String STATE_STYLE = "state_style";
+    private static final String STATE_LAST_VALID_HEX = "state_last_valid_hex";
 
     private static final String STATUS_MONO_ON = "MONO ON";
     private static final String STATUS_MONO_OFF = "MONO OFF";
@@ -628,10 +630,20 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // A Quick Settings tile can bring an already-visible task back to the front;
+        // re-sync so the onboarding gate reacts to a missing/revoked permission.
+        syncUiState();
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putString(STATE_HEX, rawHexText);
         outState.putString(STATE_STYLE, selectedStyle.name());
+        outState.putString(STATE_LAST_VALID_HEX, lastValidHex);
     }
 
     @Override
@@ -639,6 +651,16 @@ public class MainActivity extends Activity {
         super.onRestoreInstanceState(savedInstanceState);
         if (savedInstanceState == null) {
             return;
+        }
+        // Restore the last-valid preview accent before applying a possibly invalid raw edit,
+        // so an unsaved invalid hex keeps the same preview color across recreation.
+        String savedLastValid = savedInstanceState.getString(STATE_LAST_VALID_HEX);
+        if (savedLastValid != null) {
+            try {
+                lastValidHex = ThemeJsonMerger.normalizeHex(savedLastValid);
+            } catch (IllegalArgumentException ignored) {
+                // Keep the existing safe last-valid accent when the saved value is unusable.
+            }
         }
         String savedHex = savedInstanceState.getString(STATE_HEX, PRESET_PURE_HEX);
         ThemeStyle savedStyle = ThemeStyle.fromString(savedInstanceState.getString(STATE_STYLE));

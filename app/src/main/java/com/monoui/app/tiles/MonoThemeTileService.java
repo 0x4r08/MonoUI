@@ -58,10 +58,15 @@ public class MonoThemeTileService extends TileService {
     private void launchMainActivity() {
         Intent intent = new Intent();
         intent.setClassName(this, ACTIVITY_CLASS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // NEW_TASK is required from a TileService; SINGLE_TOP + CLEAR_TOP deliver
+        // onNewIntent to an existing MainActivity so a missing permission gate refreshes.
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             PendingIntent pendingIntent = PendingIntent.getActivity(
-                this, REQUEST_CODE_OPEN_APP, intent, PendingIntent.FLAG_IMMUTABLE);
+                this, REQUEST_CODE_OPEN_APP, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
             startActivityAndCollapse(pendingIntent);
         } else {
             startActivityAndCollapse(intent);
