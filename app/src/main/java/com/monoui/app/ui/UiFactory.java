@@ -1,0 +1,179 @@
+package com.monoui.app.ui;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+
+/**
+ * Factory for MonoUI's programmatic AMOLED UI primitives. All layout dimensions
+ * are expressed in dp/sp and converted through {@link #dp(Context, float)} /
+ * {@link #sp(Context, float)}; no raw pixel literals are used by callers.
+ * No static Context or View references are retained.
+ */
+public final class UiFactory {
+
+    public static final int COLOR_BG = 0xFF000000;
+    public static final int COLOR_SURFACE = 0xFF111111;
+    public static final int COLOR_BORDER = 0xFF262626;
+    public static final int COLOR_TEXT = 0xFFFFFFFF;
+    public static final int COLOR_TEXT_SECONDARY = 0xFFA0A0A0;
+    public static final int COLOR_INACTIVE_TILE = 0xFF1C1C1E;
+    public static final int COLOR_ERROR = 0xFFFF5A5F;
+    public static final int COLOR_TRACK_UNCHECKED = 0xFF2E2E2E;
+    public static final int COLOR_THUMB_UNCHECKED = 0xFF8A8A8A;
+    public static final int COLOR_PROGRESS_BG = 0xFF333333;
+
+    private static final float TOUCH_TARGET_DP = 48f;
+    private static final float CARD_RADIUS_DP = 16f;
+    private static final float CARD_STROKE_DP = 1f;
+    private static final float BUTTON_RADIUS_DP = 12f;
+    private static final int RIPPLE_COLOR = 0x33000000;
+
+    private UiFactory() {
+    }
+
+    public static int dp(Context context, float value) {
+        return Math.round(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, value, context.getResources().getDisplayMetrics()));
+    }
+
+    public static int sp(Context context, float value) {
+        return Math.round(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, value, context.getResources().getDisplayMetrics()));
+    }
+
+    public static GradientDrawable surfaceCard(Context context) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(COLOR_SURFACE);
+        drawable.setCornerRadius(dp(context, CARD_RADIUS_DP));
+        drawable.setStroke(dp(context, CARD_STROKE_DP), COLOR_BORDER);
+        return drawable;
+    }
+
+    public static GradientDrawable roundedFill(Context context, int color, float radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(context, radiusDp));
+        return drawable;
+    }
+
+    public static GradientDrawable roundedStroke(Context context, int fillColor, int strokeColor,
+            float strokeWidthDp, float radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fillColor);
+        drawable.setCornerRadius(dp(context, radiusDp));
+        drawable.setStroke(dp(context, strokeWidthDp), strokeColor);
+        return drawable;
+    }
+
+    public static Button primaryButton(Context context, String text) {
+        Button button = baseButton(context, text, COLOR_BG);
+        GradientDrawable fill = roundedFill(context, COLOR_TEXT, BUTTON_RADIUS_DP);
+        button.setBackground(new RippleDrawable(
+            ColorStateList.valueOf(RIPPLE_COLOR), fill, null));
+        return button;
+    }
+
+    public static Button secondaryButton(Context context, String text) {
+        Button button = baseButton(context, text, COLOR_TEXT);
+        GradientDrawable fill = roundedStroke(
+            context, COLOR_SURFACE, COLOR_BORDER, CARD_STROKE_DP, BUTTON_RADIUS_DP);
+        button.setBackground(new RippleDrawable(
+            ColorStateList.valueOf(0x33FFFFFF), fill, null));
+        return button;
+    }
+
+    private static Button baseButton(Context context, String text, int textColor) {
+        Button button = new Button(context);
+        button.setText(text);
+        button.setTextColor(textColor);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER);
+        button.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
+        button.setPadding(dp(context, 16f), dp(context, 12f), dp(context, 16f), dp(context, 12f));
+        button.setStateListAnimator(null);
+        return button;
+    }
+
+    public static TextView sectionLabel(Context context, String text) {
+        TextView label = new TextView(context);
+        label.setText(text);
+        label.setTextColor(COLOR_TEXT_SECONDARY);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        label.setLetterSpacing(0.08f);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setAllCaps(true);
+        return label;
+    }
+
+    public static TextView text(Context context, String value, int color, float sizeSp, boolean medium) {
+        TextView view = new TextView(context);
+        view.setText(value);
+        view.setTextColor(color);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        if (medium) {
+            view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        }
+        return view;
+    }
+
+    public static TextView chip(Context context, String text) {
+        TextView chip = new TextView(context);
+        chip.setText(text);
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
+        chip.setPadding(dp(context, 16f), dp(context, 10f), dp(context, 16f), dp(context, 10f));
+        chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        return chip;
+    }
+
+    public static void styleChip(TextView chip, boolean selected) {
+        Context context = chip.getContext();
+        if (selected) {
+            chip.setBackground(roundedFill(context, COLOR_TEXT, BUTTON_RADIUS_DP));
+            chip.setTextColor(COLOR_BG);
+        } else {
+            chip.setBackground(roundedStroke(
+                context, COLOR_SURFACE, COLOR_BORDER, CARD_STROKE_DP, BUTTON_RADIUS_DP));
+            chip.setTextColor(COLOR_TEXT_SECONDARY);
+        }
+    }
+
+    public static void tintSwitch(Switch switchView, int accent) {
+        int alphaAccent = (accent & 0x00FFFFFF) | (0x66 << 24);
+        int[][] thumbStates = new int[][] {
+            new int[] { android.R.attr.state_checked },
+            new int[] { -android.R.attr.state_enabled },
+            new int[] {}
+        };
+        int[] thumbColors = new int[] { accent, COLOR_THUMB_UNCHECKED, COLOR_THUMB_UNCHECKED };
+        switchView.setThumbTintList(new ColorStateList(thumbStates, thumbColors));
+
+        int[][] trackStates = new int[][] {
+            new int[] { android.R.attr.state_checked },
+            new int[] {}
+        };
+        int[] trackColors = new int[] { alphaAccent, COLOR_TRACK_UNCHECKED };
+        switchView.setTrackTintList(new ColorStateList(trackStates, trackColors));
+
+        switchView.setMinimumHeight(dp(switchView.getContext(), TOUCH_TARGET_DP));
+        switchView.setMinimumWidth(dp(switchView.getContext(), TOUCH_TARGET_DP));
+    }
+
+    public static void tintSeekBar(SeekBar seekBar, int accent) {
+        seekBar.setProgressTintList(ColorStateList.valueOf(accent));
+        seekBar.setThumbTintList(ColorStateList.valueOf(accent));
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(COLOR_PROGRESS_BG));
+        seekBar.setMinimumHeight(dp(seekBar.getContext(), TOUCH_TARGET_DP));
+    }
+}

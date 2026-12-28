@@ -40,5 +40,7 @@ android {
 dependencies {
     // Zero runtime dependencies by design. The release runtime classpath must be empty.
     testImplementation("junit:junit:4.13.2")
+    // Pinned by project contract; the JSON test artifact never ships in the APK.
+    //noinspection NewerVersionAvailable
     testImplementation("org.json:json:20240303")
 }

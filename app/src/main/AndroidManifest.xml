@@ -6,18 +6,24 @@
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!--
+      allowBackup=false is a deliberate, stricter guarantee than extraction rules:
+      MonoUI keeps all state on-device (backup lives in its private SharedPreferences).
+      tools:ignore keeps the deprecated-attribute advisory out of the lint report; the
+      project intentionally ships no extra XML resource files.
+    -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="MonoUI"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MonoUI">
+        android:theme="@style/Theme.MonoUI"
+        tools:ignore="DataExtractionRules">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true"
-            android:label="MonoUI">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

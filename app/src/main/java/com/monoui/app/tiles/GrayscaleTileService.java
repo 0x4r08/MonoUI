@@ -1,0 +1,79 @@
+package com.monoui.app.tiles;
+
+import android.annotation.SuppressLint;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.os.Build;
+import android.service.quicksettings.Tile;
+import android.service.quicksettings.TileService;
+
+import com.monoui.app.core.GrayscaleEngine;
+import com.monoui.app.core.ThemeEngine;
+
+/**
+ * Quick Settings tile that toggles the hardware full-screen grayscale daltonizer.
+ * Toggles are lock-screen protected and launch the app when permission is missing.
+ */
+public class GrayscaleTileService extends TileService {
+
+    private static final int REQUEST_CODE_OPEN_APP = 4102;
+    private static final String ACTIVITY_CLASS = "com.monoui.app.MainActivity";
+
+    @Override
+    public void onStartListening() {
+        super.onStartListening();
+        updateTile();
+    }
+
+    @Override
+    public void onClick() {
+        super.onClick();
+        if (isLocked()) {
+            unlockAndRun(this::handleToggle);
+        } else {
+            handleToggle();
+        }
+    }
+
+    private void handleToggle() {
+        if (!ThemeEngine.hasPermission(this)) {
+            launchMainActivity();
+            return;
+        }
+        boolean enable = !GrayscaleEngine.isEnabled(getContentResolver());
+        boolean ok = GrayscaleEngine.setEnabled(this, enable);
+        if (!ok) {
+            launchMainActivity();
+            return;
+        }
+        updateTile();
+    }
+
+    // The Intent overload is only reachable below API 34 (minSdk 31); API 34+ always uses
+    // the required PendingIntent overload. Lint cannot see through the SDK_INT guard.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @SuppressWarnings("deprecation")
+    private void launchMainActivity() {
+        Intent intent = new Intent();
+        intent.setClassName(this, ACTIVITY_CLASS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                this, REQUEST_CODE_OPEN_APP, intent, PendingIntent.FLAG_IMMUTABLE);
+            startActivityAndCollapse(pendingIntent);
+        } else {
+            startActivityAndCollapse(intent);
+        }
+    }
+
+    private void updateTile() {
+        Tile tile = getQsTile();
+        if (tile == null) {
+            return;
+        }
+        boolean active = GrayscaleEngine.isEnabled(getContentResolver());
+        tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        tile.setSubtitle(active ? "On" : "Off");
+        tile.updateTile();
+    }
+}
