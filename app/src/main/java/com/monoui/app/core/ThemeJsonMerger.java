@@ -13,6 +13,7 @@ import org.json.JSONObject;
 public final class ThemeJsonMerger {
 
     public static final String KEY_SYSTEM_PALETTE = "android.theme.customization.system_palette";
+    public static final String KEY_ACCENT_COLOR = "android.theme.customization.accent_color";
     public static final String KEY_THEME_STYLE = "android.theme.customization.theme_style";
     public static final String KEY_COLOR_SOURCE = "android.theme.customization.color_source";
     public static final String KEY_TIMESTAMP = "_applied_timestamp";
@@ -62,6 +63,35 @@ public final class ThemeJsonMerger {
     }
 
     /**
+     * API-aware merge for Android 12-17:
+     * API 31-32 write legacy accent_color and omit theme_style;
+     * API 33 writes theme_style with MONOCHROMATIC mapped to SPRITZ;
+     * API 34+ write native MONOCHROMATIC and remove legacy accent_color.
+     * Unknown/unrelated OEM keys are always preserved.
+     */
+    public static String mergeForApi(String existingJson, String hexColor, ThemeStyle style,
+            long timestampMillis, int sdkInt) {
+        String normalizedHex = normalizeHex(hexColor);
+        JSONObject root = parseObject(existingJson);
+        try {
+            root.put(KEY_SYSTEM_PALETTE, normalizedHex);
+            root.put(KEY_COLOR_SOURCE, COLOR_SOURCE_PRESET);
+            if (ApiCapabilities.requiresLegacyAccentKey(sdkInt)) {
+                root.put(KEY_ACCENT_COLOR, normalizedHex);
+                root.remove(KEY_THEME_STYLE);
+            } else {
+                ThemeStyle effective = ApiCapabilities.resolveEffectiveStyle(style, sdkInt);
+                root.put(KEY_THEME_STYLE, effective.name());
+                root.remove(KEY_ACCENT_COLOR);
+            }
+        } catch (JSONException e) {
+            throw new IllegalStateException("Failed to write theme color keys", e);
+        }
+        putTimestamp(root, timestampMillis);
+        return root.toString();
+    }
+
+    /**
      * Restores every key from a backup verbatim and bumps the timestamp so SystemUI reloads.
      */
     public static String restoreBackup(String backupJson, long timestampMillis) {
@@ -71,11 +101,13 @@ public final class ThemeJsonMerger {
     }
 
     /**
-     * Removes only the three color keys and records a fresh timestamp, leaving all other keys intact.
+     * Removes the managed color keys (including legacy accent_color) and records a fresh
+     * timestamp, leaving every unrelated OEM key intact.
      */
     public static String stripColorKeys(String existingJson, long timestampMillis) {
         JSONObject root = parseObject(existingJson);
         root.remove(KEY_SYSTEM_PALETTE);
+        root.remove(KEY_ACCENT_COLOR);
         root.remove(KEY_THEME_STYLE);
         root.remove(KEY_COLOR_SOURCE);
         putTimestamp(root, timestampMillis);

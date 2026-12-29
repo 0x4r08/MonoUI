@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.provider.Settings;
 import android.service.quicksettings.TileService;
 
@@ -43,7 +44,8 @@ public final class ThemeEngine {
         try {
             String current = Settings.Secure.getString(resolver, SETTING_KEY);
             PresetStore.saveBackupIfAbsent(context, current);
-            String merged = ThemeJsonMerger.merge(current, normalizedHex, safeStyle, System.currentTimeMillis());
+            String merged = ThemeJsonMerger.mergeForApi(
+                current, normalizedHex, safeStyle, System.currentTimeMillis(), Build.VERSION.SDK_INT);
             if (!Settings.Secure.putString(resolver, SETTING_KEY, merged)) {
                 return false;
             }
@@ -92,8 +94,10 @@ public final class ThemeEngine {
     }
 
     /**
-     * Returns true only when the live setting explicitly stores theme_style as MONOCHROMATIC
-     * (ignoring case). Missing settings, corrupt JSON, and unknown styles are not monochrome-active.
+     * Returns true when the live setting stores theme_style as MONOCHROMATIC, or on
+     * legacy/API 33 tiers where MONOCHROMATIC is mapped away (accent_color / SPRITZ), when a
+     * preset color_source carries a neutral grayscale palette. Missing/corrupt/unknown values
+     * are not monochrome-active.
      */
     public static boolean isMonochromeActive(Context context) {
         String raw = readRawSetting(context);
@@ -102,14 +106,32 @@ public final class ThemeEngine {
         }
         try {
             JSONObject root = new JSONObject(raw);
-            if (!root.has(ThemeJsonMerger.KEY_THEME_STYLE) || root.isNull(ThemeJsonMerger.KEY_THEME_STYLE)) {
-                return false;
+            if (root.has(ThemeJsonMerger.KEY_THEME_STYLE) && !root.isNull(ThemeJsonMerger.KEY_THEME_STYLE)) {
+                String storedStyle = root.getString(ThemeJsonMerger.KEY_THEME_STYLE);
+                if (ThemeStyle.MONOCHROMATIC.name().equalsIgnoreCase(storedStyle)) {
+                    return true;
+                }
             }
-            String storedStyle = root.getString(ThemeJsonMerger.KEY_THEME_STYLE);
-            return ThemeStyle.MONOCHROMATIC.name().equalsIgnoreCase(storedStyle);
+            if (Build.VERSION.SDK_INT < 34) {
+                String source = root.has(ThemeJsonMerger.KEY_COLOR_SOURCE)
+                        && !root.isNull(ThemeJsonMerger.KEY_COLOR_SOURCE)
+                    ? root.getString(ThemeJsonMerger.KEY_COLOR_SOURCE) : "";
+                return "preset".equals(source) && isNeutralHex(ThemeJsonMerger.extractPalette(raw));
+            }
+            return false;
         } catch (JSONException e) {
             return false;
         }
+    }
+
+    private static boolean isNeutralHex(String normalizedHex) {
+        if (normalizedHex == null || normalizedHex.length() != 6) {
+            return false;
+        }
+        return normalizedHex.charAt(0) == normalizedHex.charAt(2)
+            && normalizedHex.charAt(2) == normalizedHex.charAt(4)
+            && normalizedHex.charAt(1) == normalizedHex.charAt(3)
+            && normalizedHex.charAt(3) == normalizedHex.charAt(5);
     }
 
     public static ThemeStyle getCurrentStyle(Context context) {

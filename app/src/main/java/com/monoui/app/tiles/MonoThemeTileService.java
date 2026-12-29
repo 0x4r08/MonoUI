@@ -7,6 +7,7 @@ import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
+import com.monoui.app.core.ApiCapabilities;
 import com.monoui.app.core.ThemeEngine;
 import com.monoui.app.core.ThemeStyle;
 
@@ -41,8 +42,13 @@ public class MonoThemeTileService extends TileService {
             return;
         }
         String palette = ThemeEngine.getCurrentPalette(this);
-        ThemeStyle targetStyle = ThemeEngine.isMonochromeActive(this)
-            ? ThemeStyle.SPRITZ : ThemeStyle.MONOCHROMATIC;
+        ThemeStyle targetStyle;
+        if (ThemeEngine.isMonochromeActive(this)) {
+            targetStyle = ApiCapabilities.supportsMonochromaticStyle(Build.VERSION.SDK_INT)
+                ? ThemeStyle.SPRITZ : ThemeStyle.TONAL_SPOT;
+        } else {
+            targetStyle = ThemeStyle.MONOCHROMATIC;
+        }
         boolean ok = ThemeEngine.applyTheme(this, palette, targetStyle);
         if (!ok) {
             launchMainActivity();

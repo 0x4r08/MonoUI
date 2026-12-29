@@ -48,7 +48,7 @@ public final class ShizukuGranter {
             .tag(TAG)
             .processNameSuffix("grant")
             .debuggable(false)
-            .version(1);
+            .version(2);
         this.binderReceivedListener = () -> this.callback.onShizukuStateChanged();
         this.binderDeadListener = () -> this.callback.onShizukuStateChanged();
         this.permissionResultListener = (requestCode, grantResult) -> {
@@ -78,8 +78,9 @@ public final class ShizukuGranter {
                     }
                 } catch (Throwable ignored) {
                     granted = false;
+                } finally {
+                    unbindQuietly();
                 }
-                unbindQuietly();
                 callback.onGrantFinished(
                     granted,
                     granted ? "Permission granted - MonoUI is ready"

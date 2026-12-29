@@ -82,6 +82,113 @@ public class ThemeJsonMergerTest {
     }
 
     // ------------------------------------------------------------------
+    // mergeForApi
+    // ------------------------------------------------------------------
+
+    @Test
+    public void mergeForApi31And32WriteLegacyAccentColorWithoutThemeStyle() throws Exception {
+        for (int sdk : new int[] {31, 32}) {
+            String existing =
+                "{"
+                    + "\"android.theme.customization.system_palette\":\"00FF00\","
+                    + "\"android.theme.customization.theme_style\":\"VIBRANT\","
+                    + "\"android.theme.customization.color_source\":\"user\","
+                    + "\"android.theme.customization.font\":\"font_moto_serif\","
+                    + "\"samsung_color_palette\":\"keep\","
+                    + "\"nothing_dot\":true,"
+                    + "\"pixel_nested\":{\"a\":[1,2,null]},"
+                    + "\"_applied_timestamp\":1"
+                    + "}";
+            JSONObject out = new JSONObject(
+                ThemeJsonMerger.mergeForApi(existing, "#ff00aa", ThemeStyle.MONOCHROMATIC, TS, sdk));
+            assertEquals("FF00AA", out.getString(ThemeJsonMerger.KEY_SYSTEM_PALETTE));
+            assertEquals("FF00AA", out.getString(ThemeJsonMerger.KEY_ACCENT_COLOR));
+            assertEquals("preset", out.getString(ThemeJsonMerger.KEY_COLOR_SOURCE));
+            assertFalse("theme_style must be omitted on API " + sdk, out.has(ThemeJsonMerger.KEY_THEME_STYLE));
+            assertEquals(TS, out.getLong(ThemeJsonMerger.KEY_TIMESTAMP));
+            assertEquals("font_moto_serif", out.getString("android.theme.customization.font"));
+            assertEquals("keep", out.getString("samsung_color_palette"));
+            assertTrue(out.getBoolean("nothing_dot"));
+            assertEquals(3, out.getJSONObject("pixel_nested").getJSONArray("a").length());
+        }
+    }
+
+    @Test
+    public void mergeForApi33MapsMonochromaticToSpritzAndRemovesLegacyAccent() throws Exception {
+        String existing =
+            "{"
+                + "\"android.theme.customization.accent_color\":\"FF112233\","
+                + "\"android.theme.customization.font\":\"keep\","
+                + "\"oem_extra\":42"
+                + "}";
+        JSONObject out = new JSONObject(
+            ThemeJsonMerger.mergeForApi(existing, " #abcdef ", ThemeStyle.MONOCHROMATIC, TS, 33));
+        assertEquals("ABCDEF", out.getString(ThemeJsonMerger.KEY_SYSTEM_PALETTE));
+        assertEquals("SPRITZ", out.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+        assertEquals("preset", out.getString(ThemeJsonMerger.KEY_COLOR_SOURCE));
+        assertFalse(out.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
+        assertEquals(TS, out.getLong(ThemeJsonMerger.KEY_TIMESTAMP));
+        assertEquals("keep", out.getString("android.theme.customization.font"));
+        assertEquals(42, out.getInt("oem_extra"));
+
+        JSONObject nullStyle = new JSONObject(
+            ThemeJsonMerger.mergeForApi(existing, "FFFFFF", null, TS, 33));
+        assertEquals("SPRITZ", nullStyle.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+
+        JSONObject vibrant = new JSONObject(
+            ThemeJsonMerger.mergeForApi(existing, "FFFFFF", ThemeStyle.VIBRANT, TS, 33));
+        assertEquals("VIBRANT", vibrant.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+        assertFalse(vibrant.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
+    }
+
+    @Test
+    public void mergeForApi34Through37WriteNativeMonochromaticAndRemoveLegacyAccent() throws Exception {
+        String existing =
+            "{"
+                + "\"android.theme.customization.accent_color\":\"FF112233\","
+                + "\"android.theme.customization.color_source\":\"home\","
+                + "\"samsung_key\":\"keep\","
+                + "\"pixel_key\":{\"nested\":true},"
+                + "\"_applied_timestamp\":1"
+                + "}";
+        for (int sdk : new int[] {34, 35, 36, 37}) {
+            JSONObject out = new JSONObject(
+                ThemeJsonMerger.mergeForApi(existing, "#ffffff", ThemeStyle.MONOCHROMATIC, TS, sdk));
+            assertEquals("FFFFFF", out.getString(ThemeJsonMerger.KEY_SYSTEM_PALETTE));
+            assertEquals("MONOCHROMATIC", out.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+            assertEquals("preset", out.getString(ThemeJsonMerger.KEY_COLOR_SOURCE));
+            assertFalse("accent_color removed on API " + sdk, out.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
+            assertEquals(TS, out.getLong(ThemeJsonMerger.KEY_TIMESTAMP));
+            assertEquals("keep", out.getString("samsung_key"));
+            assertTrue(out.getJSONObject("pixel_key").getBoolean("nested"));
+
+            JSONObject nullStyle = new JSONObject(
+                ThemeJsonMerger.mergeForApi(existing, "ABCDEF", null, TS, sdk));
+            assertEquals("MONOCHROMATIC", nullStyle.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+        }
+        JSONObject slate = new JSONObject(
+            ThemeJsonMerger.mergeForApi(existing, "808080", ThemeStyle.SPRITZ, TS, 37));
+        assertEquals("SPRITZ", slate.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+        assertFalse(slate.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
+    }
+
+    @Test
+    public void mergeForApiPreservesUnrelatedKeysAndRejectsInvalidHex() throws Exception {
+        String existing = "{\"motorola_nested\":{\"x\":[1,true,null]},\"flag\":false}";
+        JSONObject out = new JSONObject(
+            ThemeJsonMerger.mergeForApi(existing, "123456", ThemeStyle.VIBRANT, TS, 33));
+        assertEquals(6, out.length());
+        assertEquals(3, out.getJSONObject("motorola_nested").getJSONArray("x").length());
+        assertFalse(out.getBoolean("flag"));
+        try {
+            ThemeJsonMerger.mergeForApi(existing, "ZZZZZZ", ThemeStyle.VIBRANT, TS, 33);
+            fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
+    }
+
+    // ------------------------------------------------------------------
     // normalizeHex
     // ------------------------------------------------------------------
 
@@ -274,7 +381,7 @@ public class ThemeJsonMergerTest {
     // ------------------------------------------------------------------
 
     @Test
-    public void stripColorKeys_removesOnlyTheThreeColorKeysPreservesEverythingElseAndUpdatesTimestamp() throws Exception {
+    public void stripColorKeys_removesAllColorKeysIncludingAccentColorAndUpdatesTimestamp() throws Exception {
         String existing =
             "{"
                 + "\"android.theme.customization.system_palette\":\"FF00AA\","
@@ -294,7 +401,8 @@ public class ThemeJsonMergerTest {
         assertFalse(out.has(ThemeJsonMerger.KEY_SYSTEM_PALETTE));
         assertFalse(out.has(ThemeJsonMerger.KEY_THEME_STYLE));
         assertFalse(out.has(ThemeJsonMerger.KEY_COLOR_SOURCE));
-        assertEquals(original.length() - 3, out.length());
+        assertFalse(out.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
+        assertEquals(original.length() - 4, out.length());
         assertEquals(TS, out.getLong(ThemeJsonMerger.KEY_TIMESTAMP));
 
         for (String key : keysOf(original)) {
@@ -312,7 +420,6 @@ public class ThemeJsonMergerTest {
         assertEquals(1.5, grid.getDouble("ratio"), 0.0);
         assertTrue(grid.isNull("none"));
         assertEquals("font_moto_serif", out.getString("android.theme.customization.font"));
-        assertEquals("FF112233", out.getString("android.theme.customization.accent_color"));
     }
 
     @Test
@@ -558,6 +665,7 @@ public class ThemeJsonMergerTest {
         return ThemeJsonMerger.KEY_SYSTEM_PALETTE.equals(key)
             || ThemeJsonMerger.KEY_THEME_STYLE.equals(key)
             || ThemeJsonMerger.KEY_COLOR_SOURCE.equals(key)
+            || ThemeJsonMerger.KEY_ACCENT_COLOR.equals(key)
             || ThemeJsonMerger.KEY_TIMESTAMP.equals(key);
     }
 
