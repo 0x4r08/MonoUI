@@ -5,10 +5,29 @@
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
-    <!-- Package visibility for the on-device Shizuku permission grant flow. -->
+    <!-- Package visibility for Shizuku onboarding, home-launcher detection and OEM shortcuts. -->
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_WALLPAPER" />
+        </intent>
+        <package android:name="com.google.android.apps.wallpaper" />
+        <package android:name="com.android.wallpaper" />
+        <package android:name="com.motorola.personalize" />
+        <package android:name="com.samsung.android.app.dressroom" />
+        <package android:name="com.samsung.android.themestore" />
+        <package android:name="com.android.thememanager" />
+        <package android:name="com.miui.miwallpaper" />
+        <package android:name="com.oplus.wallpapers" />
+        <package android:name="com.heytap.themestore" />
+        <package android:name="com.nothing.wallpaper" />
+        <package android:name="com.bbk.theme" />
     </queries>
 
     <!--

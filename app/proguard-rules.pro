@@ -38,3 +38,20 @@
 -keep class rikka.shizuku.** { *; }
 -keep class moe.shizuku.** { *; }
 -keep class com.monoui.app.grant.** { *; }
+
+# AIDL interface and generated Binder classes used across the UserService boundary.
+-keep class com.monoui.app.grant.IPrivilegeService { *; }
+-keep class com.monoui.app.grant.IPrivilegeService$Stub { *; }
+-keep class com.monoui.app.grant.IPrivilegeService$Stub$Proxy { *; }
+-keep class com.monoui.app.grant.IPrivilegeService$Default { *; }
+
+# Shizuku instantiates the UserService by class name; keep both constructors and methods.
+-keep class com.monoui.app.grant.ShizukuGrantService {
+    public <init>();
+    public <init>(android.content.Context);
+}
+-keepclassmembers class com.monoui.app.grant.ShizukuGrantService {
+    public boolean grantSecureSettings();
+    public java.lang.String setThemedIcons(java.lang.String, boolean);
+    public void destroy();
+}
