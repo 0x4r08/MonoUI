@@ -13,13 +13,13 @@ loop before judging any change.
 
 ## Live baseline (v1.2.0)
 
-- Unit tests: 101 passing across `ColorMathTest` (18), `ThemeJsonMergerTest`
+- Unit tests: 102 passing across `ColorMathTest` (18), `ThemeJsonMergerTest`
   (35), `ApiCapabilitiesTest` (6), `OemProfileTest` (9), `WallpaperMathTest`
-  (20), `IconCommandParserTest` (8), and `CommandRunnerTest` (5) under
+  (20), `IconCommandParserTest` (8), and `CommandRunnerTest` (6) under
   `app/src/test/java/com/monoui/app/core/`; the 44-test v1.1 floor remains
   covered by `ColorMathTest` and `ThemeJsonMergerTest`.
 - `lintRelease`: 0 errors / 0 warnings.
-- Release APK: 143196 bytes at the v1.2.0 baseline; hard ceiling 200000 bytes.
+- Release APK: 143056 bytes at the v1.2.0 baseline; hard ceiling 200000 bytes.
 - Runtime deps frozen to `dev.rikka.shizuku:api:13.1.5` and
   `dev.rikka.shizuku:provider:13.1.5`; compileOnly
   `androidx.annotation:annotation:1.3.0`; test deps JUnit 4.13.2 and

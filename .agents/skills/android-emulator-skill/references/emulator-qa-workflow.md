@@ -16,9 +16,9 @@ java -version                # must report 17.x
 ./gradlew testDebugUnitTest lintRelease assembleRelease
 ```
 
-Expected baseline: 101 unit tests pass (44-test v1.1 floor preserved), lint
+Expected baseline: 102 unit tests pass (44-test v1.1 floor preserved), lint
 report has 0 errors and 0 warnings, and
-`app/build/outputs/apk/release/app-release.apk` is 143196 bytes at v1.2.0.
+`app/build/outputs/apk/release/app-release.apk` is 143056 bytes at v1.2.0.
 
 Install the release APK on a device with:
 

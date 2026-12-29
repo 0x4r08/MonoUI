@@ -9,15 +9,15 @@ validator, attempt real negative tests, and require zero defects before
 
 Verified on the live repository:
 
-- Unit tests: 101 passing across `ColorMathTest` (18),
+- Unit tests: 102 passing across `ColorMathTest` (18),
   `ThemeJsonMergerTest` (35), `ApiCapabilitiesTest` (6), `OemProfileTest` (9),
   `WallpaperMathTest` (20), `IconCommandParserTest` (8), and
-  `CommandRunnerTest` (5) under `app/src/test/java/com/monoui/app/core/`. The
+  `CommandRunnerTest` (6) under `app/src/test/java/com/monoui/app/core/`. The
   original 44-test v1.1 baseline remains covered by `ColorMathTest` and
   `ThemeJsonMergerTest`.
 - `lintRelease`: 0 errors / 0 warnings; report text `No issues found.` and
   empty lint XML issue list.
-- Release APK: 143196 bytes at the v1.2.0 baseline; hard ceiling 200000 bytes
+- Release APK: 143056 bytes at the v1.2.0 baseline; hard ceiling 200000 bytes
   (Zero-Bloat budget). Build config `app/build.gradle.kts` enables release
   minify and resource shrinking with `app/proguard-rules.pro`.
 - Runtime dependencies are only `dev.rikka.shizuku:api:13.1.5` and
@@ -146,7 +146,7 @@ Checklist:
 
 Checklist:
 
-- Release APK must stay under 200000 bytes; v1.2.0 baseline is 143196 bytes.
+- Release APK must stay under 200000 bytes; v1.2.0 baseline is 143056 bytes.
   Run `run_full_gate.sh` and confirm the printed byte count; any unexplained
   delta for skill-only work is BLOCKER.
 - Run `.agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh`; it
@@ -194,15 +194,16 @@ Checklist:
   with fixed allowlisted argv (`/system/bin/pm grant --user 0 com.monoui.app
   android.permission.WRITE_SECURE_SETTINGS`, and `IconCommandParser`
   `content update --uri content://SAFE_PKG.grid_control/icon_themed --bind
-  boolean_value:b:enabled`), never shell interpolation. Enforce an overall
+  boolean_value:b:enabled`), never shell interpolation. Enforce a process
   timeout of at most 5 seconds with `destroyForcibly()` on timeout, bounded
   combined stream capture at 4096 chars that drains fully, and joins the
-  reader before closing streams on normal exit (timeout closes to unblock);
-  propagate non-zero failures. Validate launcher package names against
-  `^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$` plus max 128 chars before
-  building argv. `CommandRunnerTest` and `IconCommandParserTest` cover
-  trailing exit-0 capture, output bounds, timeout, injection, and malformed
-  payloads.
+  reader with a fixed bounded 500ms normal-exit cleanup budget independent of
+  the command deadline before closing streams on normal exit (timeout closes
+  to unblock); propagate non-zero failures. Validate launcher package names
+  against `^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$` plus max 128
+  chars before building argv. `CommandRunnerTest` and `IconCommandParserTest`
+  cover trailing exit-0 capture, expired-deadline drain, output bounds, timeout
+  child-kill proof, injection, and malformed payloads.
 - Reject strings passed to `sh -c`, `Runtime.getRuntime().exec(String)`,
   `new ProcessBuilder("sh"`, or `new ProcessBuilder("sh", "-c"`.
 - `IconCommandParser.parseCommandOutput` guards `content update` exit-code-0
@@ -391,7 +392,7 @@ Checklist:
 - No skipped tests, no weakened assertions, no deleted baseline tests, no new
   test framework or dependency beyond JUnit 4.13.2 and test-only
   `org.json:json:20240303`; no `@Ignore` or new hiding suppressions.
-- Full gate evidence shows passing test count at or above baseline (101 live),
+- Full gate evidence shows passing test count at or above baseline (102 live),
   lint 0 errors / 0 warnings, zero forbidden deps, exact APK bytes under
   200000, IPC audit PASS, device script syntax PASS, and `verify_device.sh
   --self-test` PASS.
@@ -413,5 +414,5 @@ Checklist:
    escalate unresolved blockers.
 5. Exit only with `VERDICT: PASS`, zero defects, all trigger cases and
    validator checks passing, valid symlinks, and recorded baseline evidence:
-   101 tests, lint 0/0, 143196-byte release APK, 0 forbidden deps, clean
+   102 tests, lint 0/0, 143056-byte release APK, 0 forbidden deps, clean
    `verify_device.sh --self-test`.

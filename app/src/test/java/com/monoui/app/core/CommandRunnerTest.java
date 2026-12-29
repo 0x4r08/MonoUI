@@ -4,8 +4,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileWriter;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
@@ -32,8 +38,15 @@ public class CommandRunnerTest {
                 return;
             }
             if (args.length > 0 && "sleep".equals(args[0])) {
+                if (args.length > 1) {
+                    try (FileWriter writer = new FileWriter(args[1])) {
+                        writer.write(currentPid());
+                    } catch (Exception ignored) {
+                        // Test fails if the PID sentinel cannot be written.
+                    }
+                }
                 try {
-                    Thread.sleep(3000L);
+                    Thread.sleep(5000L);
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
@@ -91,12 +104,120 @@ public class CommandRunnerTest {
     }
 
     @Test
-    public void timeoutDestroysChildForciblyAndReportsTimeoutWithinBudget() {
-        long startNanos = System.nanoTime();
-        CommandRunner.Result result = CommandRunner.run(childArgs("sleep"), 200L, 4096);
-        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        assertTrue("child should time out", result.timedOut);
-        assertTrue("timeout should stay bounded, elapsed=" + elapsedMs, elapsedMs < 2500L);
+    public void normalExitDrainsTrailingMarkerEvenWhenDeadlineAlreadyExpired() throws Exception {
+        final StringBuilder sink = new StringBuilder();
+        final CountDownLatch started = new CountDownLatch(1);
+        Thread reader = new Thread(() -> {
+            started.countDown();
+            try {
+                Thread.sleep(60L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            synchronized (sink) {
+                sink.append("Error while accessing provider: SecurityException");
+            }
+        }, "test-delayed-reader");
+        reader.start();
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+        long expiredDeadline = System.nanoTime() - TimeUnit.SECONDS.toNanos(1);
+        boolean joined = CommandRunner.joinReaderForCleanup(reader, false, expiredDeadline);
+        assertTrue("normal-exit drain must use fixed budget independent of expired deadline", joined);
+        String captured;
+        synchronized (sink) {
+            captured = sink.toString();
+        }
+        assertTrue(captured.contains("Error while accessing provider"));
+        assertEquals(IconCommandParser.IconToggleStatus.OEM_LAUNCHER_BLOCKED,
+            IconCommandParser.parseCommandOutput(0, captured, null));
+    }
+
+    @Test
+    public void timeoutDestroysChildForciblyAndReportsTimeoutWithinBudget() throws Exception {
+        File pidFile = File.createTempFile("monoui-child-pid", ".txt");
+        try {
+            long startNanos = System.nanoTime();
+            CommandRunner.Result result =
+                CommandRunner.run(childArgs("sleep", pidFile.getAbsolutePath()), 2000L, 4096);
+            long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            assertTrue("child should time out", result.timedOut);
+            assertTrue("timeout should stay bounded, elapsed=" + elapsedMs,
+                elapsedMs < 4500L);
+            long pid = waitForPidFile(pidFile);
+            assertTrue("child PID sentinel was not written", pid > 0L);
+            boolean stillAlive = waitDead(pid, 1500L);
+            if (stillAlive) {
+                try {
+                    new ProcessBuilder("/bin/kill", "-9", Long.toString(pid)).start().waitFor();
+                } catch (Exception ignored) {
+                    // Best effort cleanup for a failing assertion.
+                }
+            }
+            assertFalse("timed-out child process must be forcibly destroyed", stillAlive);
+        } finally {
+            pidFile.delete();
+        }
+    }
+
+    private static String currentPid() throws Exception {
+        return new File("/proc/self").getCanonicalFile().getName();
+    }
+
+    private static long waitForPidFile(File pidFile) throws Exception {
+        for (int i = 0; i < 30; i++) {
+            if (pidFile.isFile() && pidFile.length() > 0L) {
+                String raw = readSmallFile(pidFile);
+                if (!raw.isEmpty()) {
+                    try {
+                        return Long.parseLong(raw);
+                    } catch (NumberFormatException ignored) {
+                        return -1L;
+                    }
+                }
+            }
+            Thread.sleep(50L);
+        }
+        return -1L;
+    }
+
+    private static boolean waitDead(long pid, long timeoutMs) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (System.nanoTime() < deadline) {
+            if (!isProcessAlive(pid)) {
+                return false;
+            }
+            Thread.sleep(50L);
+        }
+        return isProcessAlive(pid);
+    }
+
+    private static boolean isProcessAlive(long pid) {
+        File statFile = new File("/proc/" + pid + "/stat");
+        String stat = readSmallFile(statFile);
+        if (stat.isEmpty()) {
+            return new File("/proc/" + pid).exists();
+        }
+        int closeParen = stat.lastIndexOf(')');
+        if (closeParen >= 0 && closeParen + 2 < stat.length()) {
+            char state = stat.charAt(closeParen + 2);
+            if (state == 'Z' || state == 'X') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String readSmallFile(File file) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buffer = new byte[2048];
+            int read = in.read(buffer);
+            if (read <= 0) {
+                return "";
+            }
+            return new String(buffer, 0, read, StandardCharsets.UTF_8).trim();
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     @Test

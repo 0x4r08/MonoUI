@@ -214,9 +214,14 @@ only powers of two for predictable decoding: 1, 2, 4, 8, 16, 32, and so on.
   (or copy into an explicitly allocated mutable `ARGB_8888` destination).
   `getPixels()` can read an immutable software bitmap, but `setPixels()` on an
   immutable or HARDWARE bitmap throws `IllegalStateException`.
-- After decode, verify `max(bitmap.getWidth(), bitmap.getHeight())` is within
-  the allowed cap (at least `max(3840, max(reqW, reqH))`), and that the bitmap
-  is software-backed and mutable; fail closed otherwise.
+- After decode, verify the bitmap is software-backed and mutable and that
+  `max(bitmap.getWidth(), bitmap.getHeight())` is within the active allowed
+  long-edge cap: full wallpaper decode uses
+  `allowedLongEdge = max(3840, max(reqW, reqH))` (via
+  `computeDownsampleFactor`), while preview decode additionally tightens the
+  sample until the decoded long edge is at most 1024px so its
+  `allowedLongEdge = max(1024, max(reqW, reqH))` (with 480x300 preview bounds
+  this is 1024px). Fail closed otherwise.
 - Never decode full resolution then scale; never pick a non-power-of-two.
 - Phones use their normalized portrait target; tablets/foldables preserve
   natural bounds capped at 3840. Preview decode additionally tightens to a

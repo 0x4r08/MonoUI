@@ -5,7 +5,7 @@ MonoUI (`com.monoui.app`) ships pure Java 17 against the Android Framework SDK. 
 - Runtime `implementation`: only `dev.rikka.shizuku:api:13.1.5` and `dev.rikka.shizuku:provider:13.1.5`. Their resolved runtime graph is `androidx.annotation:annotation:1.3.0`, `dev.rikka.shizuku:aidl:13.1.5`, and `dev.rikka.shizuku:shared:13.1.5`.
 - `compileOnly`: `androidx.annotation:annotation:1.3.0` (Shizuku annotations only; never `implementation` and never upgraded to a Kotlin-based release).
 - `testImplementation`: `junit:junit:4.13.2` and `org.json:json:20240303` (test JVM only; never shipped in the APK). Android supplies `org.json` at runtime.
-- Live tests: 101 tests across `app/src/test/java/com/monoui/app/core/` (`ColorMathTest`, `ThemeJsonMergerTest`, `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`, `IconCommandParserTest`, `CommandRunnerTest`); release APK v1.2.0 baseline 143196 bytes, ceiling 200000 bytes.
+- Live tests: 102 tests across `app/src/test/java/com/monoui/app/core/` (`ColorMathTest`, `ThemeJsonMergerTest`, `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`, `IconCommandParserTest`, `CommandRunnerTest`); release APK v1.2.0 baseline 143056 bytes, ceiling 200000 bytes.
 - No `androidx.appcompat`, `androidx.activity`, `androidx.exifinterface`, `com.google.android.material`, `kotlin-stdlib`, `glide`, `coil`, or `gson` may be added in any configuration that ships.
 
 ## Replacement map

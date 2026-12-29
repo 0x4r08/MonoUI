@@ -19,6 +19,7 @@ public final class CommandRunner {
     public static final long DEFAULT_TIMEOUT_MS = 5000L;
     public static final int MAX_CAPTURE_CHARS = 4096;
     private static final int READER_BUFFER_CHARS = 512;
+    private static final long NORMAL_DRAIN_JOIN_MS = 500L;
     private static final long TIMEOUT_CLEANUP_JOIN_MS = 250L;
 
     public static final class Result {
@@ -91,18 +92,7 @@ public final class CommandRunner {
         } finally {
             if (process != null) {
                 if (readerThread != null) {
-                    long remainingCleanupMs = Math.max(0L,
-                        TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
-                    long joinBudget = timedOut
-                        ? Math.min(TIMEOUT_CLEANUP_JOIN_MS, remainingCleanupMs)
-                        : remainingCleanupMs;
-                    if (joinBudget > 0L) {
-                        try {
-                            readerThread.join(joinBudget);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                    }
+                    joinReaderForCleanup(readerThread, timedOut, deadlineNanos);
                 }
                 if (!timedOut) {
                     // Normal exit: join the reader first so trailing stdout/stderr is never lost.
@@ -115,6 +105,35 @@ public final class CommandRunner {
             output = captured.toString();
         }
         return new Result(exitCode, output, timedOut);
+    }
+
+    /**
+     * Normal exit always gets a fixed bounded drain window independent of the command
+     * deadline so trailing output is not lost when the process exits near the deadline.
+     * Timeout keeps a short cleanup join bounded by remaining deadline budget.
+     */
+    static boolean joinReaderForCleanup(Thread readerThread, boolean timedOut,
+            long deadlineNanos) {
+        if (readerThread == null) {
+            return true;
+        }
+        long joinBudget;
+        if (timedOut) {
+            long remainingCleanupMs = Math.max(0L,
+                TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+            joinBudget = Math.min(TIMEOUT_CLEANUP_JOIN_MS, remainingCleanupMs);
+        } else {
+            joinBudget = NORMAL_DRAIN_JOIN_MS;
+        }
+        if (joinBudget > 0L) {
+            try {
+                readerThread.join(joinBudget);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return !readerThread.isAlive();
     }
 
     private static void captureBounded(Process process, StringBuilder sink, int maxCaptureChars) {

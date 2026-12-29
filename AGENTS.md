@@ -13,8 +13,8 @@ Read this file first, then load the exact skill from `.agents/skills/` for the t
   `androidx.annotation:annotation:1.3.0` is compile-only; test deps are JUnit
   4.13.2 and `org.json:json:20240303`. Never add appcompat, activity, material,
   exifinterface, Kotlin stdlib, Glide, Coil, or Gson.
-- **Budgets.** Release APK must stay < 200000 bytes (v1.2.0 baseline 143196
-  bytes; v1.1.0 reference 100796), unit tests stay green (101 tests live at
+- **Budgets.** Release APK must stay < 200000 bytes (v1.2.0 baseline 143056
+  bytes; v1.1.0 reference 100796), unit tests stay green (102 tests live at
   v1.2.0; 44-test v1.1 floor preserved), and `lintRelease` stays 0 errors /
   0 warnings with `git diff app/` empty for skill-only work.
 - **Version reach.** Live build is minSdk 31 (Android 12), compile/targetSdk 36,
@@ -97,7 +97,7 @@ device-agnostic `./scripts/verify_device.sh` for API>=31, permission, crash,
 wallpaper-apply/theme-preservation checks and its checklist; it backs up to
 `/tmp/monoui-qa/backup_theme.txt` and restores with read-back verification.
 
-Baseline expected output: 101 tests passing (44-test v1.1 floor preserved), lint
-`0 errors / 0 warnings`, zero forbidden dependencies, release APK 143196 bytes
+Baseline expected output: 102 tests passing (44-test v1.1 floor preserved), lint
+`0 errors / 0 warnings`, zero forbidden dependencies, release APK 143056 bytes
 at v1.2.0 under the < 200000 byte ceiling (unless an intentional app change
 updates it).

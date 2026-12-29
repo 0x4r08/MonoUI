@@ -186,9 +186,9 @@ java -version                # must report 17.x
 .agents/skills/adversarial-android-review/scripts/run_full_gate.sh
 ```
 
-- Pass criteria: unit tests stay at or above the 44-test v1.1 floor (101 tests
+- Pass criteria: unit tests stay at or above the 44-test v1.1 floor (102 tests
   live at v1.2.0), lint remains 0 errors / 0 warnings, release APK stays under
-  200000 bytes (v1.2.0 baseline 143196), and the full gate exits 0 with passing
+  200000 bytes (v1.2.0 baseline 143056), and the full gate exits 0 with passing
   budget and IPC audit results.
 - For any logic defect found in Wallpaper Studio, write the failing regression
   test first, then fix the root cause; use

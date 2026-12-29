@@ -902,6 +902,58 @@ def run_emulator_cli_contract(report: Report, help_outputs: dict) -> None:
             )
 
 
+def stale_docs_guard_problems(skills_dir: Path, root: Path):
+    guarded_docs = [
+        skills_dir / "adversarial-android-review" / "references" / "review-rubric.md",
+        skills_dir / "monoui-zero-bloat-java" / "references" / "forbidden-deps.md",
+    ]
+    issues = []
+    guarded_text = {}
+    for path in guarded_docs:
+        try:
+            guarded_text[path] = read_text(path)
+        except OSError as exc:
+            try:
+                label = path.relative_to(root)
+            except ValueError:
+                label = path
+            issues.append(f"missing/unreadable required doc {label}: {exc}")
+    if len(guarded_text) == len(guarded_docs) and not all(
+        "four managed color keys" in text.lower() for text in guarded_text.values()
+    ):
+        issues.append("missing four managed color keys wording")
+    stale_regexes = [
+        re.compile(r"\bthree (?:managed )?color keys\b", re.IGNORECASE),
+        re.compile(r"\bremoves? the three\b", re.IGNORECASE),
+        re.compile(r"backup_moto_theme\.txt", re.IGNORECASE),
+        re.compile(r"never executes the restore", re.IGNORECASE),
+        re.compile(r"current hardening gap", re.IGNORECASE),
+        re.compile(r"planned v1\.2\.0[^\n]*not present", re.IGNORECASE),
+    ]
+    scan_paths = sorted(skills_dir.rglob("*.md")) + [
+        root / "README.md",
+        root / "AGENTS.md",
+    ]
+    for path in scan_paths:
+        try:
+            text = read_text(path)
+        except OSError as exc:
+            try:
+                label = path.relative_to(root)
+            except ValueError:
+                label = path
+            issues.append(f"missing/unreadable contract doc {label}: {exc}")
+            continue
+        for regex in stale_regexes:
+            if regex.search(text):
+                try:
+                    label = path.relative_to(root)
+                except ValueError:
+                    label = path
+                issues.append(f"{label}: {regex.pattern}")
+    return issues
+
+
 def run_documentation_contracts(report: Report) -> None:
     report.category("Documentation contracts")
     try:
@@ -963,45 +1015,50 @@ def run_documentation_contracts(report: Report) -> None:
                 "installing SKILL backup docs",
                 "document device-agnostic backup_theme.txt, safe auto-restore/read-back, self-test; no obsolete Motorola/manual-only claims",
             )
-    try:
-        guarded_docs = [
-            SKILLS_DIR / "adversarial-android-review" / "references" / "review-rubric.md",
-            SKILLS_DIR / "monoui-zero-bloat-java" / "references" / "forbidden-deps.md",
-        ]
-        guarded_text = {path: read_text(path) for path in guarded_docs}
-    except OSError as exc:
-        report.fail("stale three-key docs guard", str(exc))
+    guard_issues = stale_docs_guard_problems(SKILLS_DIR, ROOT)
+    if guard_issues:
+        report.fail("stale three-key docs guard", "; ".join(guard_issues[:6]))
     else:
-        stale_regexes = [
-            re.compile(r"\bthree (?:managed )?color keys\b", re.IGNORECASE),
-            re.compile(r"\bremoves? the three\b", re.IGNORECASE),
-            re.compile(r"backup_moto_theme\.txt", re.IGNORECASE),
-            re.compile(r"never executes the restore", re.IGNORECASE),
-            re.compile(r"current hardening gap", re.IGNORECASE),
-            re.compile(r"planned v1\.2\.0[^\n]*not present", re.IGNORECASE),
-        ]
-        stale_hits = []
-        scan_paths = sorted(SKILLS_DIR.rglob("*.md")) + [ROOT / "README.md", ROOT / "AGENTS.md"]
-        for path in scan_paths:
-            try:
-                text = read_text(path)
-            except OSError:
-                continue
-            for regex in stale_regexes:
-                if regex.search(text):
-                    stale_hits.append(f"{path.relative_to(ROOT)}: {regex.pattern}")
-        four_key_ok = all(
-            "four managed color keys" in text.lower()
-            for text in guarded_text.values()
+        report.ok(
+            "stale three-key docs guard",
+            "zero stale wording; four managed color keys documented in rubric and dependency reference",
         )
-        if not stale_hits and four_key_ok:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_root = Path(temp_dir)
+        fake_skills = temp_root / ".agents" / "skills"
+        rubric = fake_skills / "adversarial-android-review" / "references" / "review-rubric.md"
+        forbidden = fake_skills / "monoui-zero-bloat-java" / "references" / "forbidden-deps.md"
+        rubric.parent.mkdir(parents=True)
+        forbidden.parent.mkdir(parents=True)
+        rubric.write_text("four managed color keys\n", encoding="utf-8")
+        forbidden.write_text("four managed color keys\n", encoding="utf-8")
+        missing_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if any("README.md" in issue for issue in missing_issues) and any(
+            "AGENTS.md" in issue for issue in missing_issues
+        ):
             report.ok(
-                "stale three-key docs guard",
-                "zero stale wording; four managed color keys documented in rubric and dependency reference",
+                "stale docs guard missing contract docs",
+                "missing README.md and AGENTS.md rejected (fail closed)",
             )
         else:
-            detail = ", ".join(stale_hits) if stale_hits else "missing four managed color keys wording"
-            report.fail("stale three-key docs guard", detail)
+            report.fail(
+                "stale docs guard missing contract docs",
+                "missing README.md/AGENTS.md were not rejected: " + "; ".join(missing_issues),
+            )
+        (temp_root / "README.md").write_text("four managed color keys\n", encoding="utf-8")
+        (temp_root / "AGENTS.md").write_text("four managed color keys\n", encoding="utf-8")
+        rubric.write_text("four managed color keys\nthree managed color keys\n", encoding="utf-8")
+        stale_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if any("three" in issue for issue in stale_issues):
+            report.ok(
+                "stale docs guard three-key negative proof",
+                "stale three-key wording rejected in fixture",
+            )
+        else:
+            report.fail(
+                "stale docs guard three-key negative proof",
+                "stale three-key fixture was not rejected: " + "; ".join(stale_issues),
+            )
 
 
 def run_python_harness(code: str, timeout: int = 30):
