@@ -2,14 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission
-        android:name="android.permission.WRITE_SECURE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
-    <!-- Package visibility for Shizuku onboarding, home-launcher detection and OEM shortcuts. -->
+    <!-- Package visibility: launcher catalog (MAIN/LAUNCHER), HOME role, wallpaper picker, and OEM shortcuts. -->
     <queries>
-        <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
@@ -34,13 +34,12 @@
     </queries>
 
     <!--
-      allowBackup=false is a deliberate, stricter guarantee than extraction rules:
-      MonoUI keeps all state on-device (backup lives in its private SharedPreferences).
-      tools:ignore keeps the deprecated-attribute advisory out of the lint report; the
-      project intentionally ships no extra XML resource files.
+      allowBackup=false keeps all favorites/wallpaper state strictly on-device.
+      enableOnBackInvokedCallback aligns predictive back across API 33-35 with API 36+ default.
     -->
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="MonoUI"
         android:roundIcon="@mipmap/ic_launcher"
@@ -50,49 +49,41 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <service
-            android:name=".tiles.MonoThemeTileService"
+        <activity
+            android:name=".MonoHomeActivity"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
             android:exported="true"
-            android:icon="@drawable/ic_tile_mono"
-            android:label="Mono Theme"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:theme="@style/Theme.MonoUI.Home">
             <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
-        </service>
+        </activity>
 
         <service
-            android:name=".tiles.GrayscaleTileService"
+            android:name=".wallpaper.MonoLiveWallpaperService"
             android:exported="true"
-            android:icon="@drawable/ic_tile_gray"
-            android:label="Full-Screen Grayscale"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            android:label="MonoUI B&amp;W Wallpaper"
+            android:permission="android.permission.BIND_WALLPAPER">
             <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
+                <action android:name="android.service.wallpaper.WallpaperService" />
             </intent-filter>
             <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
+                android:name="android.service.wallpaper"
+                android:resource="@xml/mono_live_wallpaper" />
         </service>
-
-        <!-- Shizuku binder handshake provider (required by the Shizuku client library). -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
 </manifest>

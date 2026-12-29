@@ -14,44 +14,42 @@
     protected void onSaveInstanceState(android.os.Bundle);
     protected void onRestoreInstanceState(android.os.Bundle);
     protected void onNewIntent(android.content.Intent);
+    protected void onActivityResult(int, int, android.content.Intent);
     public void onConfigurationChanged(android.content.res.Configuration);
+    public void onTrimMemory(int);
 }
 
-# Quick Settings tiles: TileService framework callbacks.
--keep class com.monoui.app.tiles.MonoThemeTileService { *; }
--keep class com.monoui.app.tiles.GrayscaleTileService { *; }
--keepclassmembers class com.monoui.app.tiles.MonoThemeTileService {
-    public void onStartListening();
-    public void onClick();
-    public void onTileAdded();
-    public void onTileRemoved();
-}
--keepclassmembers class com.monoui.app.tiles.GrayscaleTileService {
-    public void onStartListening();
-    public void onClick();
-    public void onTileAdded();
-    public void onTileRemoved();
+# MonoHomeActivity: CATEGORY_HOME launcher entry point and lifecycle callbacks.
+-keep class com.monoui.app.MonoHomeActivity { *; }
+-keepclassmembers class com.monoui.app.MonoHomeActivity {
+    protected void onCreate(android.os.Bundle);
+    protected void onStart();
+    protected void onResume();
+    protected void onPause();
+    protected void onStop();
+    protected void onDestroy();
+    protected void onSaveInstanceState(android.os.Bundle);
+    protected void onRestoreInstanceState(android.os.Bundle);
+    protected void onNewIntent(android.content.Intent);
+    protected void onActivityResult(int, int, android.content.Intent);
+    public void onConfigurationChanged(android.content.res.Configuration);
+    public void onTrimMemory(int);
 }
 
-# Shizuku on-device grant flow: the client library uses reflection/binder helpers,
-# and Shizuku instantiates ShizukuGrantService by class name in a separate process.
--keep class rikka.shizuku.** { *; }
--keep class moe.shizuku.** { *; }
--keep class com.monoui.app.grant.** { *; }
-
-# AIDL interface and generated Binder classes used across the UserService boundary.
--keep class com.monoui.app.grant.IPrivilegeService { *; }
--keep class com.monoui.app.grant.IPrivilegeService$Stub { *; }
--keep class com.monoui.app.grant.IPrivilegeService$Stub$Proxy { *; }
--keep class com.monoui.app.grant.IPrivilegeService$Default { *; }
-
-# Shizuku instantiates the UserService by class name; keep both constructors and methods.
--keep class com.monoui.app.grant.ShizukuGrantService {
-    public <init>();
-    public <init>(android.content.Context);
+# MonoLiveWallpaperService: wallpaper engine lifecycle callbacks.
+-keep class com.monoui.app.wallpaper.MonoLiveWallpaperService { *; }
+-keepclassmembers class com.monoui.app.wallpaper.MonoLiveWallpaperService {
+    public void onCreate();
+    public void onDestroy();
+    public void onTrimMemory(int);
+    public android.service.wallpaper.WallpaperService$Engine onCreateEngine();
 }
--keepclassmembers class com.monoui.app.grant.ShizukuGrantService {
-    public boolean grantSecureSettings();
-    public java.lang.String setThemedIcons(java.lang.String, boolean);
-    public void destroy();
+-keepclassmembers class com.monoui.app.wallpaper.MonoLiveWallpaperService$Engine {
+    public void onCreate(android.view.SurfaceHolder);
+    public void onDestroy();
+    public void onVisibilityChanged(boolean);
+    public void onSurfaceChanged(android.view.SurfaceHolder, int, int, int, int);
+    public void onSurfaceCreated(android.view.SurfaceHolder);
+    public void onSurfaceDestroyed(android.view.SurfaceHolder);
+    public android.app.WallpaperColors onComputeColors();
 }
