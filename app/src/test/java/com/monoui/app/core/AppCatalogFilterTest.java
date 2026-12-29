@@ -176,6 +176,24 @@ public class AppCatalogFilterTest {
     }
 
     @Test
+    public void normalizeFavoritesOnCatalogResultPreservesFavoritesWhenLoadFails() {
+        Set<String> installed = new HashSet<>(Arrays.asList("a", "b"));
+        List<String> favorites = Arrays.asList("a", "b", "kept");
+        List<String> failed = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
+            favorites, Collections.emptySet(), false, 6);
+        assertEquals(favorites, failed);
+        List<String> failedNull = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
+            null, Collections.emptySet(), false, 6);
+        assertTrue(failedNull.isEmpty());
+        List<String> succeeded = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
+            favorites, installed, true, 6);
+        assertEquals(Arrays.asList("a", "b"), succeeded);
+        List<String> succeededCapped = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
+            favorites, new HashSet<>(Arrays.asList("a", "b", "kept")), true, 2);
+        assertEquals(Arrays.asList("a", "b"), succeededCapped);
+    }
+
+    @Test
     public void toggleFavoriteAddsRemovesAndRefusesSeventhItemCleanly() {
         List<String> current = new ArrayList<>(Arrays.asList("a", "b", "c", "d", "e", "f"));
         List<String> original = new ArrayList<>(current);

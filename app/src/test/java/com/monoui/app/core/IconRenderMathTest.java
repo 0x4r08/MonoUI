@@ -116,6 +116,19 @@ public class IconRenderMathTest {
     }
 
     @Test
+    public void shouldEvictIconCacheOnTrimMatchesUiHiddenAndCriticalLevels() {
+        assertTrue(IconRenderMath.shouldEvictIconCacheOnTrim(10));
+        assertTrue(IconRenderMath.shouldEvictIconCacheOnTrim(15));
+        assertTrue(IconRenderMath.shouldEvictIconCacheOnTrim(20));
+        assertTrue(IconRenderMath.shouldEvictIconCacheOnTrim(40));
+        assertTrue(IconRenderMath.shouldEvictIconCacheOnTrim(60));
+        assertTrue(IconRenderMath.shouldEvictIconCacheOnTrim(80));
+        assertFalse(IconRenderMath.shouldEvictIconCacheOnTrim(5));
+        assertFalse(IconRenderMath.shouldEvictIconCacheOnTrim(0));
+        assertFalse(IconRenderMath.shouldEvictIconCacheOnTrim(-1));
+    }
+
+    @Test
     public void buildShortcutIdIsDeterministicSanitizedBoundedAndCollisionResistant() {
         String key = "com.example.camera/com.example.camera.MainActivity";
         String id = IconRenderMath.buildShortcutId(key);

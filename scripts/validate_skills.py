@@ -2561,8 +2561,42 @@ def run_guardrail_regressions(report: Report) -> None:
             report_audit_failure(
                 "audit_play_safety empty permissions file fails closed",
                 proc,
-                ["no android.permission entries found", "RESULT: FAIL"],
+                ["no permission entries found", "RESULT: FAIL"],
             )
+
+            for label, extra_permission in (
+                ("shizuku", "moe.shizuku.manager.permission.API_V23"),
+                ("custom", "com.example.CUSTOM_CAMERA_OVERRIDE"),
+            ):
+                non_android_permissions = base / f"bad-{label}-permissions.txt"
+                non_android_permissions.write_text(
+                    "package: com.monoui.app\n"
+                    "uses-permission: name='android.permission.SET_WALLPAPER'\n"
+                    f"uses-permission: name='{extra_permission}'\n",
+                    encoding="utf-8",
+                )
+                proc = run_audit(
+                    base_args() + ["--permissions-file", str(non_android_permissions)]
+                )
+                report_audit_failure(
+                    f"audit_play_safety permissions file {label} extra fails",
+                    proc,
+                    [extra_permission, "RESULT: FAIL"],
+                )
+                dump_permissions = base / f"dumpsys-{label}-permissions.txt"
+                dump_permissions.write_text(
+                    "android.permission.SET_WALLPAPER: granted=true\n"
+                    f"{extra_permission}: granted=true\n",
+                    encoding="utf-8",
+                )
+                proc = run_audit(
+                    base_args() + ["--permissions-file", str(dump_permissions)]
+                )
+                report_audit_failure(
+                    f"audit_play_safety dumpsys {label} extra fails",
+                    proc,
+                    [extra_permission, "RESULT: FAIL"],
+                )
 
             bad_gradle = base / "bad-build.gradle.kts"
             bad_gradle.write_text(
@@ -2698,6 +2732,32 @@ def run_guardrail_regressions(report: Report) -> None:
                 proc,
                 ["forbidden permission android.permission.INTERNET", "RESULT: FAIL"],
             )
+
+            for label, extra_permission in (
+                ("shizuku", "moe.shizuku.manager.permission.API_V23"),
+                ("custom", "com.example.CUSTOM_CAMERA_OVERRIDE"),
+            ):
+                fake_aapt2.write_text(
+                    "#!/usr/bin/env bash\n"
+                    'if [[ "${1:-}" == "dump" && "${2:-}" == "permissions" ]]; then\n'
+                    '  printf "package: com.monoui.app\\n"\n'
+                    '  printf "uses-permission: name=\'android.permission.SET_WALLPAPER\'\\n"\n'
+                    f'  printf "uses-permission: name=\'{extra_permission}\'\\n"\n'
+                    "  exit 0\n"
+                    "fi\n"
+                    "exit 1\n",
+                    encoding="utf-8",
+                )
+                os.chmod(fake_aapt2, 0o755)
+                proc = run_audit(
+                    base_args() + ["--root", str(base), "--apk", str(dummy_apk)],
+                    env_extra={"ANDROID_HOME": str(fake_sdk), "ANDROID_SDK_ROOT": str(fake_sdk)},
+                )
+                report_audit_failure(
+                    f"audit_play_safety APK {label} permission fails",
+                    proc,
+                    [extra_permission, "RESULT: FAIL"],
+                )
 
             proc = run_audit(
                 base_args() + ["--root", str(base), "--apk", str(base / "missing.apk")],
@@ -2933,28 +2993,28 @@ def run_guardrail_regressions(report: Report) -> None:
                     check=False,
                 )
 
-            proc = run_gate(write_xml("ok", 75))
+            proc = run_gate(write_xml("ok", 79))
             if (
                 proc.returncode == 0
                 and "RESULT: PASS" in proc.stdout
-                and "75/75 executed" in proc.stdout
+                and "79/79 executed" in proc.stdout
             ):
                 report.ok(
-                    "run_full_gate test stats accepts clean 75",
-                    "75/75 executed, 0 skipped/failures/errors, baseline 75",
+                    "run_full_gate test stats accepts clean 79",
+                    "79/79 executed, 0 skipped/failures/errors, baseline 79",
                 )
             else:
                 report.fail(
-                    "run_full_gate test stats accepts clean 75",
+                    "run_full_gate test stats accepts clean 79",
                     f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
                 )
 
             negative_cases = [
-                ("skipped", (75, 1, 0, 0), "must have 0 skipped"),
-                ("failures", (75, 0, 1, 0), "must have 0 failures"),
-                ("errors", (75, 0, 0, 1), "must have 0 failures and 0 errors"),
-                ("old 44 floor", (44, 0, 0, 0), "expected at least 75"),
-                ("below baseline", (74, 0, 0, 0), "expected at least 75"),
+                ("skipped", (79, 1, 0, 0), "must have 0 skipped"),
+                ("failures", (79, 0, 1, 0), "must have 0 failures"),
+                ("errors", (79, 0, 0, 1), "must have 0 failures and 0 errors"),
+                ("old 44 floor", (44, 0, 0, 0), "expected at least 79"),
+                ("below baseline", (78, 0, 0, 0), "expected at least 79"),
             ]
             for label, values, expected_text in negative_cases:
                 slug = label.replace(" ", "-")

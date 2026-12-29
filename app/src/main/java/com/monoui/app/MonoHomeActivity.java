@@ -186,7 +186,17 @@ public class MonoHomeActivity extends Activity {
         rebuildDock();
         refreshDrawerData();
 
-        appCatalog = new AppCatalog(this, apps -> onCatalogUpdated(apps));
+        appCatalog = new AppCatalog(this, new AppCatalog.Listener() {
+            @Override
+            public void onCatalogUpdated(List<AppCatalogFilter.AppRecord> apps) {
+                MonoHomeActivity.this.onCatalogUpdated(apps);
+            }
+
+            @Override
+            public void onCatalogLoadFailed() {
+                MonoHomeActivity.this.onCatalogLoadFailed();
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")
@@ -660,14 +670,29 @@ public class MonoHomeActivity extends Activity {
             installedKeys.add(app.componentKey);
         }
         catalogLoaded = true;
-        List<String> normalized = AppCatalogFilter.normalizeFavorites(
-            favoriteKeys, installedKeys, MAX_FAVORITES);
+        List<String> normalized = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
+            favoriteKeys, installedKeys, true, MAX_FAVORITES);
         if (!normalized.equals(favoriteKeys)) {
             saveFavoriteKeys(normalized);
         } else {
             rebuildDock();
         }
         refreshDrawerData();
+    }
+
+    private void onCatalogLoadFailed() {
+        if (destroyed) {
+            return;
+        }
+        // Failed refreshes must never wipe favorites; AppCatalog retains its last snapshot.
+        List<String> preserved = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
+            favoriteKeys, appByKey.keySet(), false, MAX_FAVORITES);
+        if (!preserved.equals(favoriteKeys)) {
+            saveFavoriteKeys(preserved);
+        }
+        if (!catalogLoaded) {
+            rebuildDock();
+        }
     }
 
     private void saveFavoriteKeys(List<String> keys) {
@@ -786,7 +811,7 @@ public class MonoHomeActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             dockIconViews.add(icon);
             LinearLayout.LayoutParams frameParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                iconSize, iconSize);
             frameParams.gravity = Gravity.CENTER_HORIZONTAL;
             item.addView(iconFrame, frameParams);
 
@@ -1100,6 +1125,9 @@ public class MonoHomeActivity extends Activity {
         }
         refreshDateLine();
         refreshFromPreferences();
+        if (appCatalog != null) {
+            appCatalog.refresh();
+        }
     }
 
     @Override
@@ -1123,10 +1151,24 @@ public class MonoHomeActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        // Evict cache references only on UI-hidden/critical pressure without recycling
-        // bitmaps that may still be drawn by visible ImageViews.
-        if (iconRenderer != null) {
+        if (iconRenderer == null) {
+            return;
+        }
+        if (!IconRenderMath.shouldEvictIconCacheOnTrim(level)) {
             iconRenderer.onTrimMemory(level);
+            return;
+        }
+        // Always detach ImageView bindings before evicting so evicted bitmaps are
+        // actually reclaimable; never recycle bitmaps attached to views.
+        // RUNNING_LOW(10)/RUNNING_CRITICAL(15) while still foreground (< UI_HIDDEN=20).
+        boolean foregroundPressure = level >= 10 && level < 20;
+        clearAllIconBindings();
+        iconRenderer.onTrimMemory(level);
+        if (foregroundPressure && !destroyed && !isFinishing() && !isDestroyed()) {
+            rebuildDock();
+            if (drawerOpen) {
+                refreshDrawerData();
+            }
         }
     }
 

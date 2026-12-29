@@ -13,10 +13,10 @@ loop before judging any change.
 
 ## Live baseline (v1.3.0)
 
-- Unit tests: 75 passing with 0 skipped across six pure-JVM suites under
+- Unit tests: 79 passing with 0 skipped across six pure-JVM suites under
   `app/src/test/java/com/monoui/app/core/`: `ColorMathTest` (18),
-  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (23),
-  `AppCatalogFilterTest` (11), and `IconRenderMathTest` (9). The historical
+  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (25),
+  `AppCatalogFilterTest` (12), and `IconRenderMathTest` (10). The historical
   44-test v1.1 floor is exceeded.
 - `lintRelease`: 0 errors / 0 warnings.
 - Release APK: strictly below 180000 bytes; `bundleRelease` must also build the
@@ -75,7 +75,7 @@ gate logic):
 2. Run it and observe failure for the right reason (Red). Save the evidence.
 3. Apply the minimal root-cause fix in production code or script.
 4. Rerun the new test and the full gate to confirm Green with zero regressions.
-5. Keep the regression test permanently; baseline 75 tests may only grow.
+5. Keep the regression test permanently; baseline 79 tests may only grow.
 
 - Never weaken, delete, skip, mock away, or rewrite a test expectation to make
   a defect pass. Never hardcode output to appease a guardrail.
@@ -127,7 +127,7 @@ python3 scripts/validate_skills.py
 ```
 
 - Full gate pass criteria: exit 0; summary table shows unit tests passing at or
-  above the 75-test baseline with 0 skipped/failures/errors, lint 0 errors /
+  above the 79-test baseline with 0 skipped/failures/errors, lint 0 errors /
   0 warnings, release APK bytes printed exactly and below 180000, release AAB
   built with exact bytes, 0 forbidden runtime deps, Play safety audit PASS, and
   device script syntax PASS.

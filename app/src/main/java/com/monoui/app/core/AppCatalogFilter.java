@@ -223,6 +223,27 @@ public final class AppCatalogFilter {
     }
 
     /**
+     * Reconciles favorites after a catalog refresh. A failed catalog load must
+     * never drop or overwrite favorites; a successful load normalizes against
+     * installed keys and enforces the cap.
+     */
+    public static List<String> normalizeFavoritesOnCatalogResult(List<String> keys,
+            Set<String> installedKeys, boolean loadSucceeded, int maxCount) {
+        if (!loadSucceeded) {
+            List<String> preserved = new ArrayList<>();
+            if (keys != null) {
+                for (String key : keys) {
+                    if (key != null) {
+                        preserved.add(key);
+                    }
+                }
+            }
+            return preserved;
+        }
+        return normalizeFavorites(keys, installedKeys, maxCount);
+    }
+
+    /**
      * Removes the key when present; otherwise appends it if below maxCount. Returns
      * an immutable copy plus full/changed flags; never mutates the caller's list.
      */

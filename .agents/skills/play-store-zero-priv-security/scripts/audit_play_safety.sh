@@ -160,6 +160,43 @@ def line_for(content, index):
     return content.count("\n", 0, index) + 1
 
 
+def parse_permission_names(text):
+    names = set()
+    for match in re.finditer(
+            r"(?im)^\s*uses-permission(?:-[A-Za-z0-9_-]+)*\s*:\s*name\s*=\s*"
+            r"(['\"])([^'\"]+)\1", text):
+        names.add(match.group(2).strip())
+    for match in re.finditer(
+            r"(?m)^\s*([A-Za-z0-9_.]+)\s*:\s*(?:granted|requested)\s*=\s*"
+            r"(?:true|false)\s*$", text):
+        names.add(match.group(1).strip())
+    in_block = False
+    block_indent = 0
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            in_block = False
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip())
+        if stripped.lower().endswith("permissions:"):
+            in_block = True
+            block_indent = indent
+            continue
+        if not in_block:
+            continue
+        if indent <= block_indent:
+            in_block = False
+            continue
+        match = re.match(
+            r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)"
+            r"(?:\s*:\s*(?:granted|requested)\s*=\s*(?:true|false))?\s*$",
+            stripped,
+        )
+        if match:
+            names.add(match.group(1).strip())
+    return sorted(name for name in names if name)
+
+
 # ---------------------------------------------------------------------------
 # Source audit: zero Shizuku family, privileged/shell patterns in any file.
 # ---------------------------------------------------------------------------
@@ -284,10 +321,9 @@ if permissions_file:
             violation("%s:1: could not read permissions file (%s)" % (
                 permissions_file, exc))
         else:
-            names = sorted(set(re.findall(
-                r"android\.permission\.[A-Za-z0-9_]+", permission_text)))
+            names = parse_permission_names(permission_text)
             if not names:
-                violation("%s:1: no android.permission entries found (fail closed)" % (
+                violation("%s:1: no permission entries found (fail closed)" % (
                     permissions_file))
             else:
                 for name in names:
@@ -478,10 +514,49 @@ label, path = sys.argv[1:3]
 allowed = "android.permission.SET_WALLPAPER"
 with open(path, "r", encoding="utf-8", errors="replace") as handle:
     text = handle.read()
-names = sorted(set(re.findall(r"android\.permission\.[A-Za-z0-9_]+", text)))
+
+
+def parse_permission_names(value):
+    names = set()
+    for match in re.finditer(
+            r"(?im)^\s*uses-permission(?:-[A-Za-z0-9_-]+)*\s*:\s*name\s*=\s*"
+            r"(['\"])([^'\"]+)\1", value):
+        names.add(match.group(2).strip())
+    for match in re.finditer(
+            r"(?m)^\s*([A-Za-z0-9_.]+)\s*:\s*(?:granted|requested)\s*=\s*"
+            r"(?:true|false)\s*$", value):
+        names.add(match.group(1).strip())
+    in_block = False
+    block_indent = 0
+    for raw_line in value.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            in_block = False
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip())
+        if stripped.lower().endswith("permissions:"):
+            in_block = True
+            block_indent = indent
+            continue
+        if not in_block:
+            continue
+        if indent <= block_indent:
+            in_block = False
+            continue
+        match = re.match(
+            r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)"
+            r"(?:\s*:\s*(?:granted|requested)\s*=\s*(?:true|false))?\s*$",
+            stripped,
+        )
+        if match:
+            names.add(match.group(1).strip())
+    return sorted(name for name in names if name)
+
+
+names = parse_permission_names(text)
 failed = False
 if not names:
-    print("VIOLATION: %s: no android.permission entries found (fail closed)" % label)
+    print("VIOLATION: %s: no permission entries found (fail closed)" % label)
     failed = True
 else:
     for name in names:

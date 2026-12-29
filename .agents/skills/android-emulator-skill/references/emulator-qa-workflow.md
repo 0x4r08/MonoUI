@@ -16,7 +16,7 @@ java -version                # must report 17.x
 ./gradlew testDebugUnitTest lintRelease assembleRelease bundleRelease
 ```
 
-Expected v1.3.0 baseline: 75 unit tests pass across six suites with 0 skipped
+Expected v1.3.0 baseline: 79 unit tests pass across six suites with 0 skipped
 (historical 44-test v1.1 floor exceeded), lint report has 0 errors and 0
 warnings, the release APK is strictly below 180000 bytes, and
 `bundleRelease` produces the release AAB under
@@ -69,8 +69,9 @@ adb shell rm -f /sdcard/monoui-window.xml
 finds nodes by text/resource-id/class and emits `input tap` / `input text`.
 MonoUI has no XML resource layouts, so most nodes expose `text` and `class`
 rather than `resource-id`. Prefer visible text discovered from the dump (for
-example `Wallpaper`, `Launcher`, `Open Icon Style`, or settings actions) rather
-than hardcoding stale v1.2 labels.
+example `B&W HOME LAUNCHER & TOOLS`, `ICON STYLE`, `Light Mono`, `Dark Plate`,
+`Noir Contrast`, `Text Only`, `B&W WALLPAPER STUDIO`, or settings actions)
+rather than hardcoding stale v1.2 labels such as `Open Icon Style`.
 
 ## 5. Foldable and tablet layout checks
 
@@ -98,13 +99,15 @@ adb -s "$SERIAL" shell wm density reset
 ```
 
 Configuration changes from `wm size`/`wm density` recreate the foreground
-Activity; verify wallpaper/icon/launcher UI state survives recreation through
-`onSaveInstanceState`/`onRestoreInstanceState` and the preview/drawer does not
-reset.
-Assert the content column width is capped at 600dp and horizontally centered
-from the UI hierarchy bounds on both 640dp and 1280dp wide profiles; also check
-phone profile 1080x2400 at density 420 keeps the full available width with
-20dp page padding.
+Activity. `MainActivity` preserves preview filter/style/target/URI/icon style/
+scrim/live seed state through `onSaveInstanceState`/`onRestoreInstanceState`
+plus `MonoPreferences`. `MonoHomeActivity` is intentionally
+`stateNotNeeded="true"`: recreation reloads persisted preferences and returns
+to the clean Home surface (the app drawer closes and drawer search clears
+rather than restoring transient drawer state). Assert the content column width
+is capped at 600dp and horizontally centered from the UI hierarchy bounds on
+both 640dp and 1280dp wide profiles; also check phone profile 1080x2400 at
+density 420 keeps the full available width with 20dp page padding.
 
 For a phone-profile check use `wm size 1080x2400` and `wm density 420`
 (about 411x914dp), then reset both.

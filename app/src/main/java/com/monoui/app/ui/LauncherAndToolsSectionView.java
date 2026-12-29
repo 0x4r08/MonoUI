@@ -222,7 +222,9 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         TextView shortcutNote = UiFactory.infoPill(
             context,
             "Optional Pinned B&W Shortcuts: long-press any app in the B&W App Drawer to pin a "
-                + "grayscale shortcut. OEM launchers stamp a tiny badge on pinned shortcuts.");
+                + "grayscale shortcut. OEM launchers stamp a tiny badge on pinned shortcuts "
+                + "because the shortcut was requested by a third-party app rather than created "
+                + "natively by the launcher.");
         LayoutParams shortcutParams = new LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         shortcutParams.topMargin = UiFactory.dp(context, NOTE_TOP_DP);

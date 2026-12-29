@@ -32,7 +32,14 @@ public final class AppCatalog {
 
     public interface Listener {
         void onCatalogUpdated(List<AppCatalogFilter.AppRecord> apps);
+
+        /** Called when a refresh fails; callers must retain last snapshot/favorites. */
+        default void onCatalogLoadFailed() {
+        }
     }
+
+    private static final int MAX_FAILURE_RETRIES = 2;
+    private static final long RETRY_DELAY_MS = 3000L;
 
     private final Context appContext;
     private final PackageManager packageManager;
@@ -41,7 +48,9 @@ public final class AppCatalog {
     private final LauncherApps.Callback launcherCallback;
     private final Listener listener;
     private final Object lock = new Object();
+    private final Runnable retryRunnable;
     private volatile boolean destroyed;
+    private int consecutiveFailures;
     private List<AppCatalogFilter.AppRecord> lastApps = Collections.emptyList();
 
     public AppCatalog(Context context, Listener listener) {
@@ -50,6 +59,11 @@ public final class AppCatalog {
         this.packageManager = appContext.getPackageManager();
         this.mainHandler = new Handler(Looper.getMainLooper());
         this.listener = listener;
+        this.retryRunnable = () -> {
+            if (!destroyed) {
+                refresh();
+            }
+        };
         this.executor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "monoui-catalog");
             thread.setDaemon(true);
@@ -120,7 +134,25 @@ public final class AppCatalog {
                 if (destroyed) {
                     return;
                 }
-                final List<AppCatalogFilter.AppRecord> loaded = loadLaunchableApps();
+                final List<AppCatalogFilter.AppRecord> loaded;
+                try {
+                    loaded = loadLaunchableApps();
+                } catch (RuntimeException e) {
+                    mainHandler.post(() -> {
+                        if (destroyed) {
+                            return;
+                        }
+                        consecutiveFailures++;
+                        if (listener != null) {
+                            listener.onCatalogLoadFailed();
+                        }
+                        if (consecutiveFailures <= MAX_FAILURE_RETRIES) {
+                            mainHandler.removeCallbacks(retryRunnable);
+                            mainHandler.postDelayed(retryRunnable, RETRY_DELAY_MS);
+                        }
+                    });
+                    return;
+                }
                 synchronized (lock) {
                     if (destroyed) {
                         return;
@@ -128,7 +160,12 @@ public final class AppCatalog {
                     lastApps = loaded;
                 }
                 mainHandler.post(() -> {
-                    if (!destroyed && listener != null) {
+                    if (destroyed) {
+                        return;
+                    }
+                    consecutiveFailures = 0;
+                    mainHandler.removeCallbacks(retryRunnable);
+                    if (listener != null) {
                         listener.onCatalogUpdated(loaded);
                     }
                 });
@@ -147,6 +184,7 @@ public final class AppCatalog {
 
     public void destroy() {
         destroyed = true;
+        mainHandler.removeCallbacks(retryRunnable);
         mainHandler.removeCallbacksAndMessages(null);
         LauncherApps launcherApps =
             (LauncherApps) appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE);
@@ -183,13 +221,11 @@ public final class AppCatalog {
 
     private List<AppCatalogFilter.AppRecord> loadLaunchableApps() {
         int flags = 0;
-        List<ResolveInfo> resolved;
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            resolved = queryLauncherActivities(intent, flags);
-        } catch (RuntimeException e) {
-            resolved = Collections.emptyList();
+        Intent intent = new Intent(Intent.ACTION_MAIN);
+        intent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolved = queryLauncherActivities(intent, flags);
+        if (resolved == null) {
+            throw new IllegalStateException("PackageManager returned a null launcher query");
         }
         List<AppCatalogFilter.AppRecord> records = new ArrayList<>();
         Set<String> seen = new HashSet<>();

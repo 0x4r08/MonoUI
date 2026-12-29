@@ -23,7 +23,7 @@ Read this file first, then load the exact skill from `.agents/skills/`.
 - **Budgets.** Release APK must stay strictly < 180000 bytes (v1.2.0 reference
   143056 bytes); `bundleRelease` must build
   `app/build/outputs/bundle/release/app-release.aab`; unit tests stay green
-  (75 tests live at v1.3.0 across six pure-JVM suites, 0 skipped; 44-test
+  (79 tests live at v1.3.0 across six pure-JVM suites, 0 skipped; 44-test
   v1.1 floor preserved); `lintRelease` stays 0 errors / 0 warnings with
   `git diff app/` empty for skill-only work.
 - **Version reach.** Live build is minSdk 31 (Android 12), compile/targetSdk 36,
@@ -136,6 +136,6 @@ python3 scripts/validate_skills.py
 a compact summary with exact APK/AAB bytes. `./scripts/verify_device.sh --self-test`
 runs offline permission-dump/API fixtures. On a connected device, use the
 device-agnostic `./scripts/verify_device.sh` for API>=31, permission, crash,
-launcher, and live-wallpaper checks. Baseline expected output: 75 tests
+launcher, and live-wallpaper checks. Baseline expected output: 79 tests
 passing, lint `0 errors / 0 warnings`, zero runtime deps, release APK under
 180000 bytes, and release AAB built.

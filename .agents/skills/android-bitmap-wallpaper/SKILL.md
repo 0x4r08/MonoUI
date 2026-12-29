@@ -215,7 +215,7 @@ java -version                # must report 17.x
 .agents/skills/adversarial-android-review/scripts/run_full_gate.sh
 ```
 
-- Pass criteria: 75 unit tests across six suites pass with 0 skipped (the
+- Pass criteria: 79 unit tests across six suites pass with 0 skipped (the
   44-test v1.1 floor is exceeded), lint remains 0 errors / 0 warnings, release
   APK stays strictly below 180000 bytes, release AAB builds, and the full gate
   exits 0 with passing budget and Play safety audit results.

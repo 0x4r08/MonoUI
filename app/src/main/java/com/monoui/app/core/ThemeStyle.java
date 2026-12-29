@@ -3,7 +3,8 @@ package com.monoui.app.core;
 import java.util.Locale;
 
 /**
- * Strict allowlist of theme styles that MonoUI may write to the system palette setting.
+ * Preview accent style enum retained for ColorMath.computePreviewAccent math.
+ * v1.3.0 never writes these values to system settings; MonoUI is zero-privilege.
  */
 public enum ThemeStyle {
     MONOCHROMATIC,

@@ -455,6 +455,24 @@ public class WallpaperMathTest {
     }
 
     @Test
+    public void liveWallpaperVisibilityPolicyPreservesCompletedSurface() {
+        assertFalse(LiveWallpaperRenderPolicy.shouldMarkDirtyAfterVisibilityLost(false));
+        assertTrue(LiveWallpaperRenderPolicy.shouldMarkDirtyAfterVisibilityLost(true));
+        assertFalse(LiveWallpaperRenderPolicy.shouldRenderOnVisibilityGained(false));
+        assertTrue(LiveWallpaperRenderPolicy.shouldRenderOnVisibilityGained(true));
+    }
+
+    @Test
+    public void liveWallpaperRequestRenderRequiresVisibleDirtyPositiveSurface() {
+        assertTrue(LiveWallpaperRenderPolicy.shouldRequestRender(true, true, 1080, 2400));
+        assertFalse(LiveWallpaperRenderPolicy.shouldRequestRender(false, true, 1080, 2400));
+        assertFalse(LiveWallpaperRenderPolicy.shouldRequestRender(true, false, 1080, 2400));
+        assertFalse(LiveWallpaperRenderPolicy.shouldRequestRender(true, true, 0, 2400));
+        assertFalse(LiveWallpaperRenderPolicy.shouldRequestRender(true, true, 1080, 0));
+        assertFalse(LiveWallpaperRenderPolicy.shouldRequestRender(true, true, -1, -1));
+    }
+
+    @Test
     public void clampScrimAlphaClampsBoundsAndRoundsToArgbAlpha() {
         assertEquals(0, WallpaperMath.clampScrimAlpha(-10));
         assertEquals(0, WallpaperMath.clampScrimAlpha(0));

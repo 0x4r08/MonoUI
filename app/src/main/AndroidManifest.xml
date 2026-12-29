@@ -36,6 +36,10 @@
     <!--
       allowBackup=false keeps all favorites/wallpaper state strictly on-device.
       enableOnBackInvokedCallback aligns predictive back across API 33-35 with API 36+ default.
+      tools:ignore="DataExtractionRules" is required because allowBackup=false is paired
+      with the strict XML allowlist (no res/xml/data_extraction_rules.xml file is permitted).
+      tools:targetApi="33" documents that enableOnBackInvokedCallback is intentionally
+      declared for API 33+ even though minSdk is 31 (avoids UnusedAttribute lint noise).
     -->
     <application
         android:allowBackup="false"

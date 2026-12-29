@@ -9,10 +9,10 @@ validator, attempt real negative tests, and require zero defects before
 
 Verified on the live repository:
 
-- Unit tests: 75 passing with 0 skipped across six pure-JVM suites under
+- Unit tests: 79 passing with 0 skipped across six pure-JVM suites under
   `app/src/test/java/com/monoui/app/core/`: `ColorMathTest` (18),
-  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (23),
-  `AppCatalogFilterTest` (11), and `IconRenderMathTest` (9). The historical
+  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (25),
+  `AppCatalogFilterTest` (12), and `IconRenderMathTest` (10). The historical
   44-test v1.1 floor is exceeded; all six suites must stay at 100 percent with
   zero skipped/failures/errors.
 - `lintRelease`: 0 errors / 0 warnings; report text `No issues found.` and
@@ -390,14 +390,14 @@ Checklist:
   `--gradle`, `--proguard`, `--permissions-file`, `--apk`, `--aab` work.
 - `run_full_gate.sh`: stops on first failure, propagates nonzero, no `|| true`
   around checks, parses JUnit XML test count accurately (sum tests across all
-  XML files), rejects below 75-test baseline or any skipped/failures/errors,
+  XML files), rejects below 79-test baseline or any skipped/failures/errors,
   parses lint XML for zero Error/Fatal and Warning (or txt `No issues found.`),
   captures exact APK/AAB bytes, requires budget lines `apk_bytes=N`,
   `forbidden_deps=0`, `RESULT: PASS` with matching bytes, requires Play safety
   audit `RESULT: PASS`, runs `bash -n scripts/verify_device.sh`, prints failing
   row plus remaining SKIP rows, prints compact summary table on success, handles
   paths with spaces, auto-detects JDK 17. `--check-test-results` baseline
-  fixtures accept 75 and reject skipped/failures/errors/below 75.
+  fixtures accept 79 and reject skipped/failures/errors/below 79.
 - `scripts/verify_device.sh` is Play-safe device-agnostic: asserts API >= 31,
   verifies only `SET_WALLPAPER` install-time permission and forbidden permission
   absence, no Shizuku or permission grant/revoke steps, cold launches
@@ -420,7 +420,7 @@ Checklist:
   v1.2 statements, and removed JSON writer/Quick Settings tile/granter claims.
   It must allow negative forbidden-list mentions like "no Shizuku" and
   "`WRITE_SECURE_SETTINGS` forbidden" without false positives.
-- Skills documentation must describe live v1.3.0 accurately: 75 tests, under
+- Skills documentation must describe live v1.3.0 accurately: 79 tests, under
   180000 bytes, AAB, zero runtime dependencies, Play-safe permissions, new
   launcher/icon/live wallpaper/system settings classes, no removed classes or
   stale v1.2 contracts. Emulator CLI contracts (`--serial` scope, `--help`
@@ -436,8 +436,8 @@ Checklist:
 
 - All six live suites pass 100 percent with 0 skipped/failures/errors:
   `ColorMathTest` (18), `ApiCapabilitiesTest` (5), `OemProfileTest` (9),
-  `WallpaperMathTest` (23), `AppCatalogFilterTest` (11), `IconRenderMathTest`
-  (9); total 75 tests, above historical 44-test v1.1 floor.
+  `WallpaperMathTest` (25), `AppCatalogFilterTest` (12), `IconRenderMathTest`
+  (10); total 79 tests, above historical 44-test v1.1 floor.
 - Test coverage depth:
   `ColorMathTest` locks Rec.601 luminance rounding, hex parsing, preview accent
   styles/contrast; `ApiCapabilitiesTest` locks API 31-37 boundaries and
@@ -453,7 +453,7 @@ Checklist:
 - No skipped tests, no weakened assertions, no deleted baseline tests, no new
   test framework or dependency beyond JUnit 4.13.2 and test-only
   `org.json:json:20240303`; no `@Ignore` or new hiding suppressions.
-- Full gate evidence shows passing test count at or above 75 (0 skipped, 0
+- Full gate evidence shows passing test count at or above 79 (0 skipped, 0
   failures, 0 errors), lint 0 errors / 0 warnings, zero forbidden deps, exact
   APK bytes below 180000, AAB bytes and structure valid, Play safety audit PASS,
   device script syntax PASS, and `verify_device.sh --self-test` PASS.
@@ -475,6 +475,6 @@ Checklist:
    then escalate unresolved blockers.
 5. Exit only with `VERDICT: PASS`, zero defects, all trigger cases and
    validator checks passing, valid symlinks, and recorded baseline evidence:
-   75 tests with 0 skipped, lint 0/0, release APK strictly below 180000 bytes,
+   79 tests with 0 skipped, lint 0/0, release APK strictly below 180000 bytes,
    AAB built and valid, zero runtime dependencies, clean Play safety audit, and
    clean `verify_device.sh --self-test`.

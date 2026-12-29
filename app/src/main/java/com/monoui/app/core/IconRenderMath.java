@@ -12,6 +12,8 @@ public final class IconRenderMath {
     public static final int MIN_ICON_PX = 48;
     public static final int MAX_ICON_PX = 192;
     private static final int BYTES_PER_ARGB_PIXEL = 4;
+    private static final int TRIM_MEMORY_RUNNING_LOW_LEVEL = 10;
+    private static final int TRIM_MEMORY_UI_HIDDEN_LEVEL = 20;
     private static final int MIN_CACHE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_CACHE_BYTES = 8 * 1024 * 1024;
     private static final int CACHE_HEAP_DIVISOR = 24;
@@ -96,6 +98,15 @@ public final class IconRenderMath {
             return 1;
         }
         return (int) Math.min(bytes, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Returns true for UI-hidden (20) and running-low/critical/background/moderate/
+     * complete trim levels (10, 15, 20, 40, 60, 80) that evict the icon cache.
+     */
+    public static boolean shouldEvictIconCacheOnTrim(int level) {
+        return level == TRIM_MEMORY_UI_HIDDEN_LEVEL
+            || level >= TRIM_MEMORY_RUNNING_LOW_LEVEL;
     }
 
     /**

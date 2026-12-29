@@ -375,11 +375,12 @@ primary, secondary, tertiary, dark-background flag):
   minimum. `computeIconByteCount(width, height)` accounts positive ARGB_8888
   bytes as `width * height * 4`, overflow-safe and at least 1.
 - `IconRenderMath.buildShortcutId(String componentKey)` returns
-  `mono_pin_` + sanitized component key (alphanumeric/underscore only, fallback
-  `app`) + `_` + 8 lowercase hex chars of 32-bit FNV-1a over the trimmed UTF-8
-  component key; total length is capped at 64 characters by truncating the
-  sanitized prefix. Same key yields same id; different keys sharing long
-  prefixes diverge because the hash uses the full key.
+  `mono_pin_` + sanitized trimmed component key (alphanumeric/underscore only,
+  fallback `app`) + `_` + 8 lowercase hex chars of 32-bit FNV-1a over the full
+  untrimmed UTF-8 component key; total length is capped at 64 characters by
+  truncating the sanitized prefix. Same key yields same id; different keys
+  sharing long prefixes (or differing only in whitespace/unsafe characters)
+  diverge because the hash uses the full original key.
 - `IconRenderMath.selectBadgeForeground(plateArgb)` returns `0xFF000000` on
   light plates and `0xFFFFFFFF` on dark plates via `ColorMath.isLightColor`.
 - `IconRenderMath.buildFallbackInitial(label)` skips leading whitespace/control

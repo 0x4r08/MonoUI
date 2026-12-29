@@ -92,7 +92,7 @@ fail closed.
 - For Play delivery, `bundleRelease` must produce the release AAB
   (`app-release.aab` under the Gradle bundle output), the release APK must stay
   strictly below 180000 bytes, `lintRelease` must report 0 errors and
-  0 warnings, and the 75 live tests across six pure-JVM suites must pass with
+  0 warnings, and the 79 live tests across six pure-JVM suites must pass with
   0 skipped.
 
 ## Negative proof before claiming safety

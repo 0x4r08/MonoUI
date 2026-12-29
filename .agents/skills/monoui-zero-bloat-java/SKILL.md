@@ -41,9 +41,9 @@ claiming a change is done.
   Reject Material3, Compose, and XML-layout requests immediately and propose the
   Framework replacement in `references/forbidden-deps.md`; do not make a partial
   dependency edit or suppress lint.
-- Keep JVM tests green: 75 live tests across `ColorMathTest` (18),
-  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (23),
-  `AppCatalogFilterTest` (11), and `IconRenderMathTest` (9), all six suites at
+- Keep JVM tests green: 79 live tests across `ColorMathTest` (18),
+  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (25),
+  `AppCatalogFilterTest` (12), and `IconRenderMathTest` (10), all six suites at
   100 percent with 0 skipped. Keep `lintRelease` at 0 errors and 0 warnings, and
   keep the release APK strictly below 180000 bytes. Never weaken minify,
   shrinkResources, lint `abortOnError`, or `checkReleaseBuilds`.

@@ -226,8 +226,7 @@ public final class IconGrayscaleRenderer {
      * /MODERATE(60)/COMPLETE(80) without referencing deprecated SDK 36 constants.
      */
     public void onTrimMemory(int level) {
-        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
-                || level >= 10) {
+        if (IconRenderMath.shouldEvictIconCacheOnTrim(level)) {
             cache.evictAll();
         }
     }

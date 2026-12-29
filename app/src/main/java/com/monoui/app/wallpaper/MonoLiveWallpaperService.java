@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.service.wallpaper.WallpaperService;
 import android.view.SurfaceHolder;
 
+import com.monoui.app.core.LiveWallpaperRenderPolicy;
 import com.monoui.app.core.MonoPreferences;
 import com.monoui.app.core.WallpaperEngine;
 import com.monoui.app.core.WallpaperMath;
@@ -108,6 +109,7 @@ public class MonoLiveWallpaperService extends WallpaperService {
         private volatile boolean destroyed;
         private volatile boolean visible;
         private volatile boolean dirty = true;
+        private volatile boolean renderInFlight;
         private volatile int generation;
         private int surfaceWidth;
         private int surfaceHeight;
@@ -152,12 +154,15 @@ public class MonoLiveWallpaperService extends WallpaperService {
             super.onVisibilityChanged(visible);
             this.visible = visible;
             if (visible) {
-                if (dirty) {
+                if (LiveWallpaperRenderPolicy.shouldRenderOnVisibilityGained(dirty)) {
                     requestRender();
                 }
             } else {
-                dirty = true;
-                cancelPendingDeliveries();
+                boolean hadPendingWork = cancelPendingDeliveries();
+                if (LiveWallpaperRenderPolicy.shouldMarkDirtyAfterVisibilityLost(
+                        hadPendingWork)) {
+                    dirty = true;
+                }
             }
         }
 
@@ -227,16 +232,20 @@ public class MonoLiveWallpaperService extends WallpaperService {
         }
 
         private void requestRender() {
-            if (destroyed) {
+            if (destroyed || !visible) {
                 return;
             }
             int width = surfaceWidth;
             int height = surfaceHeight;
-            if (width <= 0 || height <= 0) {
-                dirty = true;
+            if (!LiveWallpaperRenderPolicy.shouldRequestRender(
+                    true, dirty, width, height)) {
+                if (width <= 0 || height <= 0) {
+                    dirty = true;
+                }
                 return;
             }
             dirty = false;
+            renderInFlight = true;
             final int requestGeneration = ++generation;
             MonoPreferences prefs = preferences;
             if (prefs == null) {
@@ -305,17 +314,23 @@ public class MonoLiveWallpaperService extends WallpaperService {
             }
         }
 
-        private void cancelPendingDeliveries() {
-            generation++;
+        private boolean cancelPendingDeliveries() {
             List<Delivery> toRecycle;
+            boolean hadPendingWork;
             synchronized (deliveryLock) {
+                hadPendingWork = renderInFlight || !pendingDeliveries.isEmpty();
+                generation++;
                 toRecycle = new ArrayList<>(pendingDeliveries);
                 pendingDeliveries.clear();
+                renderInFlight = false;
             }
-            engineHandler.removeCallbacksAndMessages(null);
-            for (Delivery delivery : toRecycle) {
-                delivery.recycleBitmap();
+            if (!toRecycle.isEmpty()) {
+                engineHandler.removeCallbacksAndMessages(null);
+                for (Delivery delivery : toRecycle) {
+                    delivery.recycleBitmap();
+                }
             }
+            return hadPendingWork;
         }
 
         private void drawResult(Bitmap result) {
@@ -398,7 +413,13 @@ public class MonoLiveWallpaperService extends WallpaperService {
                 }
                 Bitmap toDraw = bitmap;
                 bitmap = null;
-                drawResult(toDraw);
+                try {
+                    drawResult(toDraw);
+                } finally {
+                    if (requestGeneration == generation) {
+                        renderInFlight = false;
+                    }
+                }
             }
         }
     }

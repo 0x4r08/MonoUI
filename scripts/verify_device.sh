@@ -76,6 +76,14 @@ text_matches() {
     grep -E -- "$pattern" <<<"$text" >/dev/null 2>&1
 }
 
+api_supported() {
+    local sdk="${1:-}"
+    if [[ ! "$sdk" =~ ^[0-9]+$ ]]; then
+        return 1
+    fi
+    (( sdk >= 31 ))
+}
+
 dump_contains_granted() {
     local perm="$1"
     local dump="$2"
@@ -89,8 +97,8 @@ dump_contains_forbidden() {
     text_matches "$FORBIDDEN_PERMISSION_REGEX" "$dump"
 }
 
-# Validates aapt2 dump permissions output: exactly android.permission.SET_WALLPAPER.
-check_aapt2_permission_file() {
+# Validates aapt2 dump permissions or dumpsys permission output: exactly SET_WALLPAPER.
+check_permission_dump_file() {
     local file="$1"
     python3 - "$file" <<'PY'
 import re
@@ -103,9 +111,41 @@ except OSError:
     sys.exit(2)
 if not text.strip():
     sys.exit(3)
-perms = set(re.findall(r"(?:android|moe\.shizuku)\.permission\.[A-Za-z0-9_.]+", text))
-# aapt2 also prints the label "uses-permission: name='...'": ignore non-permission words.
+names = set()
+for match in re.finditer(
+        r"(?im)^\s*uses-permission(?:-[A-Za-z0-9_-]+)*\s*:\s*name\s*=\s*"
+        r"(['\"])([^'\"]+)\1", text):
+    names.add(match.group(2).strip())
+for match in re.finditer(
+        r"(?m)^\s*([A-Za-z0-9_.]+)\s*:\s*(?:granted|requested)\s*=\s*"
+        r"(?:true|false)\s*$", text):
+    names.add(match.group(1).strip())
+in_block = False
+block_indent = 0
+for raw_line in text.splitlines():
+    stripped = raw_line.strip()
+    if not stripped:
+        in_block = False
+        continue
+    indent = len(raw_line) - len(raw_line.lstrip())
+    if stripped.lower().endswith("permissions:"):
+        in_block = True
+        block_indent = indent
+        continue
+    if not in_block:
+        continue
+    if indent <= block_indent:
+        in_block = False
+        continue
+    match = re.match(
+        r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)"
+        r"(?:\s*:\s*(?:granted|requested)\s*=\s*(?:true|false))?\s*$",
+        stripped,
+    )
+    if match:
+        names.add(match.group(1).strip())
 allowed = {"android.permission.SET_WALLPAPER"}
+perms = {name for name in names if name}
 if perms != allowed:
     print("permissions=" + ",".join(sorted(perms)), file=sys.stderr)
     sys.exit(1)
@@ -308,12 +348,17 @@ install_and_check_permissions() {
         if ! "$AAPT2" dump permissions "$APK" >"$perm_dump_file" 2>&1; then
             fail "aapt2 dump permissions failed for ${APK}."
         fi
-        if ! check_aapt2_permission_file "$perm_dump_file"; then
+        if ! check_permission_dump_file "$perm_dump_file"; then
             fail "APK permissions are not exclusively SET_WALLPAPER: $(tr '\n' ' ' < "$perm_dump_file")"
         fi
         log "aapt2 permissions: only android.permission.SET_WALLPAPER."
     else
-        log "aapt2 not found; dumpsys package permission checks passed (only SET_WALLPAPER granted, zero forbidden)."
+        log "aapt2 not found; verifying exact SET_WALLPAPER-only permission block via dumpsys package."
+    fi
+    local dumpsys_perm_file="${QA_DIR}/dumpsys-permissions.txt"
+    printf '%s\n' "$package_dump" > "$dumpsys_perm_file"
+    if ! check_permission_dump_file "$dumpsys_perm_file"; then
+        fail "dumpsys package permissions are not exclusively SET_WALLPAPER."
     fi
     log "SET_WALLPAPER grant verified; zero forbidden permissions."
 }
@@ -372,20 +417,70 @@ PY
     local bad_perm="${QA_DIR}/bad-permissions.txt"
     local empty_perm="${QA_DIR}/empty-permissions.txt"
     printf "package: %s\nuses-permission: name='android.permission.SET_WALLPAPER'\n" "$PACKAGE" > "$good_perm"
-    if ! check_aapt2_permission_file "$good_perm"; then
+    if ! check_permission_dump_file "$good_perm"; then
         fail "self-test: valid SET_WALLPAPER-only permission dump rejected."
     fi
+    printf '%s' "$big_granted" > "$good_perm"
+    if ! check_permission_dump_file "$good_perm"; then
+        fail "self-test: valid large permission dump rejected."
+    fi
+    printf '%s' "$big_forbidden" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: large forbidden permission dump accepted."
+    fi
     printf "package: %s\nuses-permission: name='android.permission.SET_WALLPAPER'\nuses-permission: name='android.permission.INTERNET'\n" "$PACKAGE" > "$bad_perm"
-    if check_aapt2_permission_file "$bad_perm" 2>/dev/null; then
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
         fail "self-test: forbidden INTERNET permission dump accepted."
     fi
     printf "package: %s\nuses-permission: name='android.permission.QUERY_ALL_PACKAGES'\n" "$PACKAGE" > "$bad_perm"
-    if check_aapt2_permission_file "$bad_perm" 2>/dev/null; then
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
         fail "self-test: QUERY_ALL_PACKAGES permission dump accepted."
     fi
+    printf "package: %s\nuses-permission: name='android.permission.SET_WALLPAPER'\nuses-permission: name='moe.shizuku.manager.permission.API_V23'\n" "$PACKAGE" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: shaded shizuku permission dump accepted."
+    fi
+    printf "package: %s\nuses-permission: name='android.permission.SET_WALLPAPER'\nuses-permission: name='com.example.CUSTOM_PERMISSION'\n" "$PACKAGE" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: custom permission dump accepted."
+    fi
+    printf "package: %s\nuses-permission: name='com.example.ONLY_CUSTOM'\n" "$PACKAGE" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: dump missing SET_WALLPAPER accepted."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true\n" > "$good_perm"
+    if ! check_permission_dump_file "$good_perm"; then
+        fail "self-test: valid dumpsys permission block rejected."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n      moe.shizuku.manager.permission.API_V23\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true\n" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: dumpsys shizuku permission block accepted."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n      com.example.CUSTOM_PERMISSION\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true\n" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: dumpsys custom permission block accepted."
+    fi
     : > "$empty_perm"
-    if check_aapt2_permission_file "$empty_perm" 2>/dev/null; then
+    if check_permission_dump_file "$empty_perm" 2>/dev/null; then
         fail "self-test: empty permission dump accepted (must fail closed)."
+    fi
+    if ! api_supported 31; then
+        fail "self-test: API 31 must be supported."
+    fi
+    if ! api_supported 36; then
+        fail "self-test: API 36 must be supported."
+    fi
+    if ! api_supported 37; then
+        fail "self-test: API 37 must be supported."
+    fi
+    if api_supported 30; then
+        fail "self-test: API 30 below floor accepted."
+    fi
+    if api_supported 0; then
+        fail "self-test: API 0 accepted."
+    fi
+    if api_supported "not-a-number"; then
+        fail "self-test: non-numeric API accepted."
     fi
     return 0
 }
@@ -409,7 +504,7 @@ DEVICE_MODEL="$("$ADB" shell getprop ro.product.model | tr -d '\r')"
 DEVICE_SDK="$("$ADB" shell getprop ro.build.version.sdk | tr -d '\r')"
 log "ADB device connected: $("$ADB" get-state | tr -d '\r')"
 log "Device: ${DEVICE_MANUFACTURER} ${DEVICE_MODEL} (API ${DEVICE_SDK})"
-if [[ ! "$DEVICE_SDK" =~ ^[0-9]+$ ]] || (( DEVICE_SDK < 31 )); then
+if ! api_supported "$DEVICE_SDK"; then
     fail "MonoUI requires Android 12+ (API 31+); connected device reports API ${DEVICE_SDK}."
 fi
 if [[ ! -f "$APK" ]]; then

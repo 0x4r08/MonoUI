@@ -10,10 +10,10 @@ source of truth:
 - `testImplementation`: only `junit:junit:4.13.2` and
   `org.json:json:20240303` (test JVM only; never shipped in the APK). Android
   supplies `org.json` at runtime if ever needed.
-- Live tests: 75 tests across six pure-JVM suites under
+- Live tests: 79 tests across six pure-JVM suites under
   `app/src/test/java/com/monoui/app/core/`: `ColorMathTest` (18),
-  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (23),
-  `AppCatalogFilterTest` (11), and `IconRenderMathTest` (9), 0 skipped.
+  `ApiCapabilitiesTest` (5), `OemProfileTest` (9), `WallpaperMathTest` (25),
+  `AppCatalogFilterTest` (12), and `IconRenderMathTest` (10), 0 skipped.
 - Release budget: APK strictly below 180000 bytes at
   `app/build/outputs/apk/release/app-release.apk`; release AAB at
   `app/build/outputs/bundle/release/app-release.aab` must build. XML is limited

@@ -10,7 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-BASELINE_TESTS=75
+BASELINE_TESTS=79
 
 CHECKS=(
     "Unit tests"

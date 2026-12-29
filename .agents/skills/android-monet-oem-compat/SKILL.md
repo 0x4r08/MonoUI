@@ -20,7 +20,7 @@ fallbacks, and troubleshooting.
   (`app/src/main/java/com/monoui/app/core/ApiCapabilities.java`) and
   `OemProfile` (same package) have zero Android imports and take explicit
   `sdkInt`/strings. Live tests: `ApiCapabilitiesTest` (5) and `OemProfileTest`
-  (9) inside the 75-test six-suite JVM baseline.
+  (9) inside the 79-test six-suite JVM baseline.
 - `ApiCapabilities` exposes `MIN_SUPPORTED_SDK = 31`,
   `MAX_TESTED_SDK = 37`, `supportsSystemPhotoPicker`, `supportsThemedIcons`,
   `supportsAutoForcedThemedIcons`, `supportsPredictiveBackApi`,
@@ -128,7 +128,7 @@ fallbacks, and troubleshooting.
 - `references/oem-quirks.md`: Pixel, Motorola, Samsung One UI, Xiaomi/Redmi/POCO
   HyperOS, OnePlus/OPPO/Realme, Nothing OS, and Vivo/iQOO matrix, manifest query
   justification, ordered intent fallbacks, and troubleshooting.
-- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (75 tests across
+- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (79 tests across
   six suites, 0 skipped) and `lintRelease` 0 errors / 0 warnings using JDK 17;
   run `.agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh`, the
   Play audit at

@@ -86,9 +86,13 @@ Run on a built release APK:
 - Locate `aapt2` in order from `ANDROID_HOME`, `ANDROID_SDK_ROOT`,
   `local.properties` `sdk.dir`, common SDK paths, then `PATH`; choose the newest
   build-tools version. Missing or failing `aapt2` fails closed.
-- Parse every `android.permission.*` name from `aapt2 dump permissions`.
-  Require `SET_WALLPAPER` and reject any other or extra permission, including
-  one marked granted false.
+- Parse every permission name generically from `aapt2 dump permissions` or a
+  dumpsys permission block (including custom package permissions and shaded
+  `moe.shizuku.manager.permission.API_V23`-style namespaces, not only
+  `android.permission.*`). Require the exact set
+  `{android.permission.SET_WALLPAPER}` and reject any other, extra, or missing
+  permission, including one marked granted false; empty or unparseable dumps
+  fail closed.
 - For `--aab PATH`, require a non-empty readable zip with
   `base/manifest/AndroidManifest.xml` and `base/dex/classes.dex`, then parse the
   embedded manifest (aapt2 proto XML with plain XML fallback) and enforce only
@@ -107,6 +111,7 @@ Run on a built release APK:
 | Manifest only `SET_WALLPAPER` and `allowBackup="false"` | exit 0, `RESULT: PASS` |
 | Manifest with `INTERNET`, `QUERY_ALL_PACKAGES`, `WRITE_SECURE_SETTINGS`, `BIND_ACCESSIBILITY_SERVICE`, `READ_MEDIA_IMAGES`, `REQUEST_DELETE_PACKAGES`, or `RECEIVE_BOOT_COMPLETED` | nonzero, violation names file and permission, `RESULT: FAIL` |
 | `android:allowBackup="true"` or `tools:allowBackup="false"` spoof | nonzero, requires exact `android:allowBackup="false"` |
+| Permission dump (`aapt2`, dumpsys, or `--permissions-file`) adding `moe.shizuku.manager.permission.API_V23`, a custom `com.example.*` permission, or omitting `SET_WALLPAPER` | nonzero, names offending permission or missing required entry, `RESULT: FAIL`; empty/unparseable dumps also fail closed |
 | Non-manifest XML root | nonzero, message states manifest root requirement |
 | Source with Shizuku word, `Runtime.getRuntime().exec(`, spaced or multiline exec, `ProcessBuilder("sh", ...)`, or `/system/bin/sh` | nonzero with `file:line`, `RESULT: FAIL` |
 | Empty source directory or source without `.java` files | nonzero, reports no `.java` files found, `RESULT: FAIL` |
