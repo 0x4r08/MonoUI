@@ -283,7 +283,7 @@ public class MainActivity extends Activity {
             return;
         }
         // Cap the content column at 600dp on tablets/foldables and center it.
-        int targetWidth = Math.min(available, UiFactory.dp(this, UiFactory.MAX_CONTENT_WIDTH_DP));
+        int targetWidth = UiFactory.cappedContentWidth(this, available);
         LayoutParams params = (LayoutParams) mainContent.getLayoutParams();
         if (params.width != targetWidth) {
             params.width = targetWidth;

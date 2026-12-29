@@ -115,6 +115,55 @@ public final class ThemeJsonMerger {
     }
 
     /**
+     * Tier-consistent monochrome-active detection for status pill and Quick Settings tile:
+     * API 31-32 use the explicit persisted legacy flag plus color_source=preset;
+     * API 33 treats stored effective SPRITZ as monochrome (MONOCHROMATIC maps there);
+     * API 34+ require stored MONOCHROMATIC.
+     */
+    public static boolean isMonochromeActiveForApi(String existingJson, int sdkInt,
+            boolean legacyMonoFlag) {
+        if (existingJson == null || trimWhitespace(existingJson).isEmpty()) {
+            return false;
+        }
+        JSONObject root = parseObject(existingJson);
+        try {
+            if (ApiCapabilities.requiresLegacyAccentKey(sdkInt)) {
+                if (!legacyMonoFlag) {
+                    return false;
+                }
+                if (!root.has(KEY_COLOR_SOURCE) || root.isNull(KEY_COLOR_SOURCE)) {
+                    return false;
+                }
+                return COLOR_SOURCE_PRESET.equals(root.getString(KEY_COLOR_SOURCE));
+            }
+            if (!root.has(KEY_THEME_STYLE) || root.isNull(KEY_THEME_STYLE)) {
+                return false;
+            }
+            String storedStyle = root.getString(KEY_THEME_STYLE);
+            String expected = sdkInt == 33
+                ? ThemeStyle.SPRITZ.name() : ThemeStyle.MONOCHROMATIC.name();
+            return expected.equalsIgnoreCase(storedStyle);
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Resolves the theme_style written by the Mono Theme Quick Settings tile for API 33+.
+     * Active -> low-chroma off target (SPRITZ on API 34+, TONAL_SPOT on API 33);
+     * inactive -> MONOCHROMATIC (API 33 merge maps it to SPRITZ).
+     */
+    public static ThemeStyle resolveMonoTileTargetStyle(boolean monochromeActive, int sdkInt) {
+        if (!monochromeActive) {
+            return ThemeStyle.MONOCHROMATIC;
+        }
+        if (sdkInt >= 34) {
+            return ThemeStyle.SPRITZ;
+        }
+        return ThemeStyle.TONAL_SPOT;
+    }
+
+    /**
      * Reads the stored theme style; missing, malformed, or unknown values yield MONOCHROMATIC.
      */
     public static ThemeStyle extractStyle(String existingJson) {

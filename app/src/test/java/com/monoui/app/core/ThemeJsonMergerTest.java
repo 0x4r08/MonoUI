@@ -189,6 +189,121 @@ public class ThemeJsonMergerTest {
     }
 
     // ------------------------------------------------------------------
+    // Tier-consistent mono detection and Quick Settings tile transitions
+    // ------------------------------------------------------------------
+
+    @Test
+    public void monoStateDetectionIsTierConsistentOnApi33Through37() throws Exception {
+        String api33Mono = ThemeJsonMerger.mergeForApi(
+            null, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS, 33);
+        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(api33Mono, 33, false));
+
+        String api33NeutralTonal = ThemeJsonMerger.mergeForApi(
+            null, "FFFFFF", ThemeStyle.TONAL_SPOT, TS, 33);
+        assertFalse("neutral TONAL_SPOT is not monochrome",
+            ThemeJsonMerger.isMonochromeActiveForApi(api33NeutralTonal, 33, false));
+
+        String api33ColoredSpritz = ThemeJsonMerger.mergeForApi(
+            null, "FF00AA", ThemeStyle.SPRITZ, TS, 33);
+        assertTrue("stored effective SPRITZ is MonoUI's API 33 mono state",
+            ThemeJsonMerger.isMonochromeActiveForApi(api33ColoredSpritz, 33, false));
+
+        for (int sdk : new int[] {34, 35, 36, 37}) {
+            String mono = ThemeJsonMerger.mergeForApi(
+                null, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS, sdk);
+            assertTrue("native mono sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(mono, sdk, false));
+            String spritz = ThemeJsonMerger.mergeForApi(
+                null, "FFFFFF", ThemeStyle.SPRITZ, TS, sdk);
+            assertFalse("spritz is not mono sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(spritz, sdk, false));
+        }
+        assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(null, 34, true));
+        assertFalse(ThemeJsonMerger.isMonochromeActiveForApi("", 34, true));
+        assertFalse(ThemeJsonMerger.isMonochromeActiveForApi("{broken", 33, true));
+    }
+
+    @Test
+    public void monoLegacyToggleWorksReliablyOnApi31And32() {
+        for (int sdk : new int[] {31, 32}) {
+            String monoJson = ThemeJsonMerger.mergeForApi(
+                null, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS, sdk);
+            assertTrue("legacy mono on sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(monoJson, sdk, true));
+            assertFalse("explicit legacy toggle is required sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(monoJson, sdk, false));
+
+            // Tile OFF on legacy tiers restores default/strips color keys and clears the flag.
+            String offJson = ThemeJsonMerger.stripColorKeys(monoJson, TS + 1);
+            assertFalse("legacy mono off sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(offJson, sdk, false));
+            assertFalse("stripped legacy settings stay inactive even with stale flag sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(offJson, sdk, true));
+
+            // Tile ON reapplies Mono and sets the legacy flag again.
+            String onJson = ThemeJsonMerger.mergeForApi(
+                offJson, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS + 2, sdk);
+            assertTrue("legacy mono re-enabled sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(onJson, sdk, true));
+        }
+    }
+
+    @Test
+    public void monoTileTargetStylesToggleReliablyOnApi33() throws Exception {
+        assertEquals(ThemeStyle.TONAL_SPOT,
+            ThemeJsonMerger.resolveMonoTileTargetStyle(true, 33));
+        assertEquals(ThemeStyle.MONOCHROMATIC,
+            ThemeJsonMerger.resolveMonoTileTargetStyle(false, 33));
+
+        ThemeStyle onTarget = ThemeJsonMerger.resolveMonoTileTargetStyle(false, 33);
+        String onJson = ThemeJsonMerger.mergeForApi(
+            null, "FFFFFF", onTarget, TS, 33);
+        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(onJson, 33, false));
+
+        ThemeStyle offTarget = ThemeJsonMerger.resolveMonoTileTargetStyle(true, 33);
+        String offJson = ThemeJsonMerger.mergeForApi(
+            onJson, "FFFFFF", offTarget, TS + 1, 33);
+        JSONObject offObject = new JSONObject(offJson);
+        assertEquals("TONAL_SPOT", offObject.getString(ThemeJsonMerger.KEY_THEME_STYLE));
+        assertFalse(offObject.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
+        assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(offJson, 33, false));
+
+        String reOnJson = ThemeJsonMerger.mergeForApi(
+            offJson, "FFFFFF",
+            ThemeJsonMerger.resolveMonoTileTargetStyle(false, 33), TS + 2, 33);
+        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(reOnJson, 33, false));
+    }
+
+    @Test
+    public void monoTileTargetStylesToggleReliablyOnApi34Through37() throws Exception {
+        for (int sdk : new int[] {34, 35, 36, 37}) {
+            assertEquals("on target sdk=" + sdk, ThemeStyle.MONOCHROMATIC,
+                ThemeJsonMerger.resolveMonoTileTargetStyle(false, sdk));
+            assertEquals("off target sdk=" + sdk, ThemeStyle.SPRITZ,
+                ThemeJsonMerger.resolveMonoTileTargetStyle(true, sdk));
+
+            String onJson = ThemeJsonMerger.mergeForApi(
+                null, "FFFFFF",
+                ThemeJsonMerger.resolveMonoTileTargetStyle(false, sdk), TS, sdk);
+            assertEquals("MONOCHROMATIC",
+                new JSONObject(onJson).getString(ThemeJsonMerger.KEY_THEME_STYLE));
+            assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(onJson, sdk, false));
+
+            String offJson = ThemeJsonMerger.mergeForApi(
+                onJson, "FFFFFF",
+                ThemeJsonMerger.resolveMonoTileTargetStyle(true, sdk), TS + 1, sdk);
+            assertEquals("SPRITZ",
+                new JSONObject(offJson).getString(ThemeJsonMerger.KEY_THEME_STYLE));
+            assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(offJson, sdk, false));
+
+            String reOnJson = ThemeJsonMerger.mergeForApi(
+                offJson, "FFFFFF",
+                ThemeJsonMerger.resolveMonoTileTargetStyle(false, sdk), TS + 2, sdk);
+            assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(reOnJson, sdk, false));
+        }
+    }
+
+    // ------------------------------------------------------------------
     // normalizeHex
     // ------------------------------------------------------------------
 

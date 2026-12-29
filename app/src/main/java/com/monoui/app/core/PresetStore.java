@@ -13,6 +13,7 @@ public final class PresetStore {
     private static final String KEY_BACKUP_JSON = "backup_json";
     private static final String KEY_LAST_HEX = "last_hex";
     private static final String KEY_LAST_STYLE = "last_style";
+    private static final String KEY_LEGACY_MONO = "legacy_mono_enabled";
     private static final String DEFAULT_HEX = "FFFFFF";
 
     private PresetStore() {
@@ -74,6 +75,20 @@ public final class PresetStore {
 
     public static ThemeStyle getLastStyle(Context context) {
         return ThemeStyle.fromString(preferences(context).getString(KEY_LAST_STYLE, null));
+    }
+
+    /**
+     * Persists the explicit MonoUI mono on/off state for Android 12/12L where the
+     * platform has no theme_style key.
+     */
+    public static void saveLegacyMonoEnabled(Context context, boolean enabled) {
+        preferences(context).edit()
+            .putBoolean(KEY_LEGACY_MONO, enabled)
+            .apply();
+    }
+
+    public static boolean isLegacyMonoEnabled(Context context) {
+        return preferences(context).getBoolean(KEY_LEGACY_MONO, false);
     }
 
     private static SharedPreferences preferences(Context context) {

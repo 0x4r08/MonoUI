@@ -9,6 +9,7 @@ import android.service.quicksettings.TileService;
 
 import com.monoui.app.core.ApiCapabilities;
 import com.monoui.app.core.ThemeEngine;
+import com.monoui.app.core.ThemeJsonMerger;
 import com.monoui.app.core.ThemeStyle;
 
 /**
@@ -41,15 +42,22 @@ public class MonoThemeTileService extends TileService {
             launchMainActivity();
             return;
         }
-        String palette = ThemeEngine.getCurrentPalette(this);
-        ThemeStyle targetStyle;
-        if (ThemeEngine.isMonochromeActive(this)) {
-            targetStyle = ApiCapabilities.supportsMonochromaticStyle(Build.VERSION.SDK_INT)
-                ? ThemeStyle.SPRITZ : ThemeStyle.TONAL_SPOT;
+        boolean active = ThemeEngine.isMonochromeActive(this);
+        boolean ok;
+        if (ApiCapabilities.requiresLegacyAccentKey(Build.VERSION.SDK_INT)) {
+            if (active) {
+                ok = ThemeEngine.resetToDefault(this);
+            } else {
+                // Legacy tiers have no theme_style; use the Pure Monochrome palette so
+                // ON/OFF produce distinct accent_color/system_palette state.
+                ok = ThemeEngine.applyTheme(this, "FFFFFF", ThemeStyle.MONOCHROMATIC);
+            }
         } else {
-            targetStyle = ThemeStyle.MONOCHROMATIC;
+            String palette = ThemeEngine.getCurrentPalette(this);
+            ThemeStyle targetStyle = ThemeJsonMerger.resolveMonoTileTargetStyle(
+                active, Build.VERSION.SDK_INT);
+            ok = ThemeEngine.applyTheme(this, palette, targetStyle);
         }
-        boolean ok = ThemeEngine.applyTheme(this, palette, targetStyle);
         if (!ok) {
             launchMainActivity();
             return;

@@ -299,7 +299,7 @@ public final class OnboardingView extends ScrollView {
         if (w <= 0 || contentColumn == null) {
             return;
         }
-        int targetWidth = Math.min(w, UiFactory.dp(getContext(), UiFactory.MAX_CONTENT_WIDTH_DP));
+        int targetWidth = UiFactory.cappedContentWidth(getContext(), w);
         LinearLayout.LayoutParams params =
             (LinearLayout.LayoutParams) contentColumn.getLayoutParams();
         if (params != null && params.width != targetWidth) {

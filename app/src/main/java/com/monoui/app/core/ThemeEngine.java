@@ -9,9 +9,6 @@ import android.os.Build;
 import android.provider.Settings;
 import android.service.quicksettings.TileService;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 /**
  * Applies, restores, and inspects the Motorola theme customization overlay setting.
  */
@@ -50,6 +47,10 @@ public final class ThemeEngine {
                 return false;
             }
             PresetStore.saveLastApplied(context, normalizedHex, safeStyle);
+            PresetStore.saveLegacyMonoEnabled(
+                context,
+                ApiCapabilities.requiresLegacyAccentKey(Build.VERSION.SDK_INT)
+                    && safeStyle == ThemeStyle.MONOCHROMATIC);
             syncMonoTile(context);
             return true;
         } catch (SecurityException e) {
@@ -86,6 +87,7 @@ public final class ThemeEngine {
                 ThemeJsonMerger.extractPalette(restored),
                 ThemeJsonMerger.extractStyle(restored)
             );
+            PresetStore.saveLegacyMonoEnabled(context, false);
             syncMonoTile(context);
             return true;
         } catch (SecurityException e) {
@@ -94,44 +96,13 @@ public final class ThemeEngine {
     }
 
     /**
-     * Returns true when the live setting stores theme_style as MONOCHROMATIC, or on
-     * legacy/API 33 tiers where MONOCHROMATIC is mapped away (accent_color / SPRITZ), when a
-     * preset color_source carries a neutral grayscale palette. Missing/corrupt/unknown values
-     * are not monochrome-active.
+     * Tier-consistent monochrome state: API 31-32 use the persisted legacy toggle plus
+     * color_source=preset; API 33 uses stored SPRITZ; API 34+ require stored MONOCHROMATIC.
      */
     public static boolean isMonochromeActive(Context context) {
         String raw = readRawSetting(context);
-        if (raw == null) {
-            return false;
-        }
-        try {
-            JSONObject root = new JSONObject(raw);
-            if (root.has(ThemeJsonMerger.KEY_THEME_STYLE) && !root.isNull(ThemeJsonMerger.KEY_THEME_STYLE)) {
-                String storedStyle = root.getString(ThemeJsonMerger.KEY_THEME_STYLE);
-                if (ThemeStyle.MONOCHROMATIC.name().equalsIgnoreCase(storedStyle)) {
-                    return true;
-                }
-            }
-            if (Build.VERSION.SDK_INT < 34) {
-                String source = root.has(ThemeJsonMerger.KEY_COLOR_SOURCE)
-                        && !root.isNull(ThemeJsonMerger.KEY_COLOR_SOURCE)
-                    ? root.getString(ThemeJsonMerger.KEY_COLOR_SOURCE) : "";
-                return "preset".equals(source) && isNeutralHex(ThemeJsonMerger.extractPalette(raw));
-            }
-            return false;
-        } catch (JSONException e) {
-            return false;
-        }
-    }
-
-    private static boolean isNeutralHex(String normalizedHex) {
-        if (normalizedHex == null || normalizedHex.length() != 6) {
-            return false;
-        }
-        return normalizedHex.charAt(0) == normalizedHex.charAt(2)
-            && normalizedHex.charAt(2) == normalizedHex.charAt(4)
-            && normalizedHex.charAt(1) == normalizedHex.charAt(3)
-            && normalizedHex.charAt(3) == normalizedHex.charAt(5);
+        return ThemeJsonMerger.isMonochromeActiveForApi(
+            raw, Build.VERSION.SDK_INT, PresetStore.isLegacyMonoEnabled(context));
     }
 
     public static ThemeStyle getCurrentStyle(Context context) {
