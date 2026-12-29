@@ -177,10 +177,15 @@ forbidden = {
 }
 issues = []
 state = {"app_seen": False}
-parser = xml.parsers.expat.ParserCreate()
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+ANDROID_NAME = ANDROID_NS + " name"
+ANDROID_ALLOW_BACKUP = ANDROID_NS + " allowBackup"
+parser = xml.parsers.expat.ParserCreate(namespace_separator=" ")
 
 
 def local_name(name):
+    if " " in name:
+        return name.rsplit(" ", 1)[-1]
     return name.rsplit(":", 1)[-1]
 
 
@@ -188,19 +193,12 @@ def start_element(name, attrs):
     tag = local_name(name)
     line = parser.CurrentLineNumber
     if tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
-        permission = None
-        for key, value in attrs.items():
-            if key == "android:name" or key.endswith(":name"):
-                permission = value
-                break
+        permission = attrs.get(ANDROID_NAME)
         if permission in forbidden:
             issues.append((line, "forbidden permission " + permission))
     if tag == "application":
         state["app_seen"] = True
-        allow_backup = None
-        for key, value in attrs.items():
-            if key == "android:allowBackup" or key.endswith(":allowBackup"):
-                allow_backup = value
+        allow_backup = attrs.get(ANDROID_ALLOW_BACKUP)
         if allow_backup != "false":
             issues.append((line, 'application must declare android:allowBackup="false"'))
 

@@ -44,7 +44,7 @@ This script checks for:
   - Android SDK availability (ANDROID_HOME)
   - ADB (Android Debug Bridge) installation
   - Emulator executable availability
-  - Java Development Kit (JDK)
+  - Java Development Kit (JDK 17+ with javac)
   - Connected Android devices/emulators
   - Python 3 installation (for scripts)
 
@@ -135,14 +135,51 @@ else
 fi
 echo ""
 
-# Check 4: Java
-echo -e "${BLUE}[4/6]${NC} Checking Java..."
+# Check 4: Java (JDK 17+ with javac)
+echo -e "${BLUE}[4/6]${NC} Checking Java (JDK 17+)..."
 if command -v java &> /dev/null; then
-    JAVA_VERSION=$(java -version 2>&1 | head -n 1 || true)
-    check_passed "Java is installed ($JAVA_VERSION)"
+    JAVA_OUTPUT=$(java -version 2>&1 || true)
+    JAVA_VERSION=$(printf '%s\n' "$JAVA_OUTPUT" | head -n 1 || true)
+    JAVA_RAW=$(printf '%s\n' "$JAVA_OUTPUT" | awk -F'"' '/version/ {print $2; exit}' || true)
+    JAVA_MAJOR=""
+    if [[ -n "$JAVA_RAW" ]]; then
+        if [[ "$JAVA_RAW" == 1.* ]]; then
+            JAVA_MAJOR="${JAVA_RAW#1.}"
+        else
+            JAVA_MAJOR="$JAVA_RAW"
+        fi
+        JAVA_MAJOR="${JAVA_MAJOR%%.*}"
+        JAVA_MAJOR="${JAVA_MAJOR//[^0-9]/}"
+    fi
+    if [[ -z "$JAVA_MAJOR" ]]; then
+        check_failed "Unable to determine Java version ($JAVA_VERSION)"
+        echo "       JDK 17+ is required for MonoUI Gradle builds."
+    elif (( JAVA_MAJOR < 17 )); then
+        check_failed "Java ${JAVA_RAW:-unknown} is too old; JDK 17+ required ($JAVA_VERSION)"
+        echo "       Point JAVA_HOME/PATH at a JDK 17+ installation (e.g. \$HOME/.local/opt/jdk17)."
+    else
+        JAVAC_PATH=""
+        if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/javac" ]]; then
+            JAVAC_PATH="${JAVA_HOME}/bin/javac"
+        elif command -v javac &> /dev/null; then
+            JAVAC_PATH="$(command -v javac)"
+        else
+            JAVA_BIN_PATH="$(command -v java)"
+            JAVA_BIN_DIR="$(dirname -- "$JAVA_BIN_PATH")"
+            if [[ -x "${JAVA_BIN_DIR}/javac" ]]; then
+                JAVAC_PATH="${JAVA_BIN_DIR}/javac"
+            fi
+        fi
+        if [[ -n "$JAVAC_PATH" ]]; then
+            check_passed "Java $JAVA_MAJOR installed with javac ($JAVA_VERSION, $JAVAC_PATH)"
+        else
+            check_failed "Java $JAVA_MAJOR found but javac not found; a full JDK 17+ is required"
+            echo "       Ensure javac is in PATH or \$JAVA_HOME/bin/javac."
+        fi
+    fi
 else
-    check_failed "Java not found"
-    echo "       A JDK is required for Android development."
+    check_failed "Java not found (JDK 17+ with javac required)"
+    echo "       A JDK 17+ is required for Android development."
 fi
 echo ""
 

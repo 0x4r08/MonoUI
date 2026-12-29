@@ -4,17 +4,18 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
 
-APK="${ROOT_DIR}/app/build/outputs/apk/release/app-release.apk"
+APK=""
+ROOT_OVERRIDE=""
 MAX_BYTES=200000
 FORBIDDEN_DEP_REGEX='androidx\.appcompat|androidx\.activity|androidx\.exifinterface|com\.google\.android\.material|kotlin-stdlib|com\.github\.bumptech\.glide|io\.coil-kt|coil-kt|coil3|com\.google\.code\.gson|(^|[^[:alnum:]_.-])(glide|coil|gson)([^[:alnum:]_.-]|$)'
 
 usage() {
     cat <<'USAGE'
-Usage: check_apk_budget.sh [--apk PATH] [--max-bytes N]
+Usage: check_apk_budget.sh [--apk PATH] [--max-bytes N] [--root DIR]
 
 Checks the MonoUI release APK byte budget, bundled image/Kotlin entries,
-forbidden res/layout directories, and forbidden Gradle runtime dependencies.
-Exit 0 only when every check passes.
+forbidden res/layout directories or symlinks, and forbidden Gradle runtime
+dependencies. Exit 0 only when every check passes.
 USAGE
 }
 
@@ -30,6 +31,18 @@ while (( $# > 0 )); do
             ;;
         --apk=*)
             APK="${1#--apk=}"
+            shift
+            ;;
+        --root)
+            if (( $# < 2 )); then
+                printf 'ERROR: --root requires a directory path\n' >&2
+                exit 2
+            fi
+            ROOT_OVERRIDE="$2"
+            shift 2
+            ;;
+        --root=*)
+            ROOT_OVERRIDE="${1#--root=}"
             shift
             ;;
         --max-bytes)
@@ -61,6 +74,21 @@ if ! [[ "$MAX_BYTES" =~ ^[0-9]+$ ]] || (( MAX_BYTES <= 0 )); then
     exit 2
 fi
 
+if [[ -n "$ROOT_OVERRIDE" ]]; then
+    case "$ROOT_OVERRIDE" in
+        /*) ;;
+        *) ROOT_OVERRIDE="${PWD}/${ROOT_OVERRIDE}" ;;
+    esac
+    if [[ ! -d "$ROOT_OVERRIDE" ]]; then
+        printf 'ERROR: --root directory not found: %s\n' "$ROOT_OVERRIDE" >&2
+        exit 2
+    fi
+    ROOT_DIR="$ROOT_OVERRIDE"
+fi
+
+if [[ -z "$APK" ]]; then
+    APK="${ROOT_DIR}/app/build/outputs/apk/release/app-release.apk"
+fi
 case "$APK" in
     /*) ;;
     *) APK="${PWD}/${APK}" ;;
@@ -173,16 +201,20 @@ else
 fi
 
 layout_found=0
-while IFS= read -r -d '' layout_dir; do
+while IFS= read -r -d '' layout_path; do
     layout_found=1
-    printf 'FAIL: forbidden res/layout directory: %s\n' "$layout_dir" >&2
+    if [[ -L "$layout_path" ]]; then
+        printf 'FAIL: forbidden res/layout symlink: %s\n' "$layout_path" >&2
+    else
+        printf 'FAIL: forbidden res/layout directory: %s\n' "$layout_path" >&2
+    fi
 done < <(
     find "$ROOT_DIR" \
         \( -type d \( -name .git -o -name build -o -name .gradle -o -name .idea \) -prune \) -o \
-        \( -type d -path '*/res/layout*' -print0 \)
+        \( \( -type d -o -type l \) -path '*/res/layout*' -print0 \)
 )
 if (( layout_found )); then
-    record_failure "A res/layout directory exists in the repository (outside .git and build outputs)"
+    record_failure "A res/layout directory or symlink exists in the repository (outside .git and build outputs)"
 fi
 
 JDK_HOME="$(find_jdk17 || true)"

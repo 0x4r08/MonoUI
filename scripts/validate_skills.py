@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +86,21 @@ ROUTING_CASES = [
     ),
 ]
 
+NEGATIVE_ROUTING_CASES = [
+    (
+        "Edit MonoUI Java source",
+        "monoui-zero-bloat-java",
+        {"android-cli"},
+    ),
+    (
+        "Fix Shizuku IPC internals",
+        "shizuku-ipc-hardening",
+        {"monoui-zero-bloat-java"},
+    ),
+]
+
+EXCLUSION_RE = re.compile(r"\bdo\s+not\s+use\b", re.IGNORECASE)
+
 STOPWORDS = set(
     """
     android app apps use using add new when test run fix or the and for with
@@ -155,6 +171,12 @@ def single_quote_closed(value: str) -> bool:
     return False
 
 
+def leading_indent_has_tab(line: str) -> bool:
+    stripped = line.lstrip(" \t")
+    prefix = line[: len(line) - len(stripped)]
+    return "\t" in prefix
+
+
 def parse_frontmatter(text: str):
     lines = text.splitlines()
     if not lines or lines[0].rstrip() != "---":
@@ -192,6 +214,11 @@ def parse_frontmatter(text: str):
             while i < len(block):
                 candidate = block[i]
                 if candidate.startswith(" ") or candidate.startswith("\t") or candidate.strip() == "":
+                    if leading_indent_has_tab(candidate):
+                        return None, (
+                            f"tab indentation in block scalar for key {key!r} "
+                            f"on line {i + 2}"
+                        )
                     block_lines.append(candidate)
                     i += 1
                 else:
@@ -233,6 +260,11 @@ def parse_frontmatter(text: str):
         if rest.startswith('"'):
             collected = rest
             while not double_quote_closed(collected) and i < len(block):
+                if leading_indent_has_tab(block[i]):
+                    return None, (
+                        f"tab indentation in double-quoted continuation for key {key!r} "
+                        f"on line {i + 2}"
+                    )
                 collected += " " + block[i].strip()
                 i += 1
             if not double_quote_closed(collected):
@@ -248,6 +280,11 @@ def parse_frontmatter(text: str):
         if rest.startswith("'"):
             collected = rest
             while not single_quote_closed(collected) and i < len(block):
+                if leading_indent_has_tab(block[i]):
+                    return None, (
+                        f"tab indentation in single-quoted continuation for key {key!r} "
+                        f"on line {i + 2}"
+                    )
                 collected += " " + block[i].strip()
                 i += 1
             if not single_quote_closed(collected):
@@ -256,10 +293,26 @@ def parse_frontmatter(text: str):
             data[key] = inner.replace("''", "'").strip()
             continue
         collected = rest
-        while i < len(block) and (block[i].startswith(" ") or block[i].startswith("\t")) and block[i].strip() != "":
-            collected += " " + block[i].strip()
+        while i < len(block):
+            candidate = block[i]
+            if candidate.strip() == "" or not (
+                candidate.startswith(" ") or candidate.startswith("\t")
+            ):
+                break
+            if leading_indent_has_tab(candidate):
+                return None, (
+                    f"tab indentation in plain scalar continuation for key {key!r} "
+                    f"on line {i + 2}"
+                )
+            collected += " " + candidate.strip()
             i += 1
-        data[key] = collected.strip()
+        value = collected.strip()
+        if ": " in value or value.endswith(":"):
+            return None, (
+                f"plain scalar for key {key!r} on line {line_no} "
+                "must not contain ': ' or end with ':'"
+            )
+        data[key] = value
     return data, None
 
 
@@ -310,9 +363,16 @@ def prompt_token_matches(prompt_token: str, description_tokens) -> bool:
     return False
 
 
+def positive_description(description: str) -> str:
+    match = EXCLUSION_RE.search(description)
+    if match:
+        return description[:match.start()]
+    return description
+
+
 def score_skill(prompt: str, description: str) -> int:
     prompt_tokens = tokenize(prompt)
-    description_tokens = tokenize(description)
+    description_tokens = tokenize(positive_description(description))
     return sum(
         1
         for prompt_token in prompt_tokens
@@ -432,6 +492,26 @@ def run_validator_self_tests(report: Report) -> None:
         "---\nname: demo\ndescription: >\n  folded line one\n  folded line two\n---\nbody\n",
         "folded line one folded line two",
     )
+    expect_rejected(
+        "self-test plain colon-space rejected",
+        "---\nname: demo\ndescription: Use tool: value\n---\nbody\n",
+        "plain scalar",
+    )
+    expect_rejected(
+        "self-test plain trailing colon rejected",
+        "---\nname: demo\ndescription: Ends with colon:\n---\nbody\n",
+        "plain scalar",
+    )
+    expect_rejected(
+        "self-test tab block scalar rejected",
+        "---\nname: demo\ndescription: >\n\tindented tab line\n---\nbody\n",
+        "tab indentation",
+    )
+    expect_rejected(
+        "self-test tab plain continuation rejected",
+        "---\nname: demo\ndescription: plain first\n\tcontinued line\n---\nbody\n",
+        "tab indentation",
+    )
     expect_description(
         "self-test plain description accepted",
         "---\nname: demo\ndescription: Plain description text\n---\nbody\n",
@@ -441,6 +521,16 @@ def run_validator_self_tests(report: Report) -> None:
         "self-test double-quoted description accepted",
         '---\nname: demo\ndescription: "Quoted description"\n---\nbody\n',
         "Quoted description",
+    )
+    expect_description(
+        "self-test quoted colon-space accepted",
+        '---\nname: demo\ndescription: "Use tool: value"\n---\nbody\n',
+        "Use tool: value",
+    )
+    expect_description(
+        "self-test block scalar colon-space accepted",
+        "---\nname: demo\ndescription: |\n  Keep: value\n---\nbody\n",
+        "Keep: value",
     )
 
 
@@ -530,6 +620,21 @@ def script_env() -> dict:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
+
+
+def find_jdk17_home():
+    candidates = [
+        Path.home() / ".local" / "opt" / "jdk17",
+        Path("/usr/lib/jvm/java-17-openjdk"),
+        Path("/usr/lib/jvm/java-17-openjdk-amd64"),
+        Path("/usr/lib/jvm/temurin-17-jdk-amd64"),
+    ]
+    for candidate in candidates:
+        if (candidate / "bin" / "java").is_file() and (
+            candidate / "bin" / "javac"
+        ).is_file():
+            return candidate
+    return None
 
 
 def run_emulator_cli_contract(report: Report, help_outputs: dict) -> None:
@@ -657,7 +762,7 @@ sys.modules["common"] = common
 spec = importlib.util.spec_from_file_location("gesture_mod", script_dir / "gesture.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-mod.perform_swipe("emu-test", "up", 300)
+assert mod.perform_swipe("emu-test", "up", 300) is True
 up = ["shell", "input", "swipe", "540", "1728", "540", "192", "300"]
 assert up in calls, calls
 sys.argv = ["gesture.py", "--scroll", "right", "--duration", "500", "--serial", "emu-test"]
@@ -668,7 +773,10 @@ print("GESTURE_OK")
 """
     proc = run_python_harness(gesture_harness)
     if proc.returncode == 0 and "GESTURE_OK" in proc.stdout:
-        report.ok("gesture mocked swipe/scroll", "up swipe and --scroll right executed")
+        report.ok(
+            "gesture mocked swipe/scroll",
+            "up swipe and --scroll right executed with exit 0",
+        )
     else:
         detail = (proc.stderr or proc.stdout).strip().splitlines()
         report.fail(
@@ -676,8 +784,45 @@ print("GESTURE_OK")
             detail[-1] if detail else f"exit {proc.returncode}",
         )
 
+    gesture_failure_harness = f"""
+import importlib.util, pathlib, subprocess, sys, types
+script_dir = pathlib.Path({script_dir_json})
+common = types.ModuleType("common")
+common.resolve_serial = lambda serial=None: "emu-test"
+common.get_screen_size = lambda serial: (1080, 1920)
+def fail_run(cmd, serial=None, check=True):
+    raise subprocess.CalledProcessError(1, cmd)
+common.run_adb_command = fail_run
+sys.modules["common"] = common
+spec = importlib.util.spec_from_file_location("gesture_fail_mod", script_dir / "gesture.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.perform_swipe("emu-test", "up") is False
+assert mod.perform_swipe("emu-test", "sideways") is False
+sys.argv = ["gesture.py", "--swipe", "up", "--serial", "emu-test"]
+try:
+    mod.main()
+except SystemExit as exc:
+    assert exc.code == 1, exc.code
+else:
+    raise AssertionError("gesture failure exited 0")
+print("GESTURE_FAIL_OK")
+"""
+    proc = run_python_harness(gesture_failure_harness)
+    if proc.returncode == 0 and "GESTURE_FAIL_OK" in proc.stdout:
+        report.ok(
+            "gesture failure exits nonzero",
+            "ADB failure and invalid direction return False; main exits 1",
+        )
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "gesture failure exits nonzero",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
     navigator_harness = f"""
-import importlib.util, pathlib, sys, types
+import importlib.util, pathlib, subprocess, sys, types
 script_dir = pathlib.Path({script_dir_json})
 calls = []
 class Completed:
@@ -709,21 +854,40 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 if hasattr(mod, "time"):
     mod.time.sleep = lambda seconds: None
-sys.argv = ["navigator.py", "--find-text", "Hex", "--tap", "--enter-text", "FFFFFF", "--serial", "emu-test"]
-mod.main()
 tap = ["shell", "input", "tap", "321", "654"]
 text = ["shell", "input", "text", "FFFFFF"]
-assert tap in calls, calls
-assert text in calls, calls
+# --enter-text without --tap must auto-focus by tapping once, then type.
+sys.argv = ["navigator.py", "--find-class", "EditText", "--enter-text", "FFFFFF", "--serial", "emu-test"]
+mod.main()
+assert calls == [tap, text], calls
+# --tap plus --enter-text must not double-tap.
+calls.clear()
+sys.argv = ["navigator.py", "--find-text", "Hex", "--tap", "--enter-text", "FFFFFF", "--serial", "emu-test"]
+mod.main()
+assert calls == [tap, text], calls
+# Tap failure must exit nonzero.
+def fail_run(cmd, serial=None, check=True):
+    raise subprocess.CalledProcessError(1, cmd)
+mod.run_adb_command = fail_run
+sys.argv = ["navigator.py", "--find-class", "EditText", "--tap", "--serial", "emu-test"]
+try:
+    mod.main()
+except SystemExit as exc:
+    assert exc.code == 1, exc.code
+else:
+    raise AssertionError("navigator tap failure exited 0")
 print("NAVIGATOR_OK")
 """
     proc = run_python_harness(navigator_harness)
     if proc.returncode == 0 and "NAVIGATOR_OK" in proc.stdout:
-        report.ok("navigator mocked tap/enter-text", "tap and text calls executed")
+        report.ok(
+            "navigator mocked enter-text auto-focus",
+            "taps once then types with or without --tap; failure exits 1",
+        )
     else:
         detail = (proc.stderr or proc.stdout).strip().splitlines()
         report.fail(
-            "navigator mocked tap/enter-text",
+            "navigator mocked enter-text auto-focus",
             detail[-1] if detail else f"exit {proc.returncode}",
         )
 
@@ -733,6 +897,7 @@ script_dir = pathlib.Path({script_dir_json})
 common = types.ModuleType("common")
 common.resolve_serial = lambda serial=None: "emu-test"
 common.run_adb_command = lambda cmd, serial=None, check=True: types.SimpleNamespace(stdout="", returncode=0)
+common.ADB_PATH = "adb"
 sys.modules["common"] = common
 spec = importlib.util.spec_from_file_location("log_mod", script_dir / "log_monitor.py")
 mod = importlib.util.module_from_spec(spec)
@@ -757,71 +922,327 @@ assert "KEEP alpha" in out, out
 assert "DROP beta" not in out, out
 assert "|" not in FakePopen.last_cmd, FakePopen.last_cmd
 assert "grep" not in FakePopen.last_cmd, FakePopen.last_cmd
+# --tag keeps requested priority filter and adds *:S.
+sys.argv = ["log_monitor.py", "--tag", "MyTag", "--priority", "E", "--serial", "emu-test"]
+with contextlib.redirect_stdout(io.StringIO()):
+    mod.main()
+cmd = FakePopen.last_cmd
+assert "-s" in cmd and "MyTag:E" in cmd and "*:S" in cmd, cmd
+assert "-v" in cmd and "color" in cmd, cmd
 print("LOG_OK")
 """
     proc = run_python_harness(log_harness)
     if proc.returncode == 0 and "LOG_OK" in proc.stdout:
-        report.ok("log_monitor python grep", "only matching lines emitted without pipe args")
+        report.ok(
+            "log_monitor python grep and tag priority",
+            "grep filtered in Python; --tag keeps TAG:PRIORITY *:S",
+        )
     else:
         detail = (proc.stderr or proc.stdout).strip().splitlines()
         report.fail(
-            "log_monitor python grep",
+            "log_monitor python grep and tag priority",
             detail[-1] if detail else f"exit {proc.returncode}",
         )
 
     try:
-        with tempfile.TemporaryDirectory(prefix="monoui-health-test.") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="monoui-log-test.") as temp_dir:
             sdk = Path(temp_dir) / "sdk"
             platform_tools = sdk / "platform-tools"
-            emulator_dir = sdk / "emulator"
             platform_tools.mkdir(parents=True)
-            emulator_dir.mkdir(parents=True)
+            empty_bin = Path(temp_dir) / "empty-bin"
+            empty_bin.mkdir()
+            args_file = Path(temp_dir) / "adb-args.txt"
             fake_adb = platform_tools / "adb"
             fake_adb.write_text(
-                "#!/usr/bin/env bash\n"
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$*" >> "${FAKE_ADB_ARGS_FILE:-/dev/null}"\n'
                 'case "$*" in\n'
                 '  *"--version"*) echo "Android Debug Bridge version 1.0.41"; exit 0 ;;\n'
-                '  *"devices"*) printf "List of devices attached\\n"; exit 0 ;;\n'
+                '  *"devices"*) printf "List of devices attached\\nemulator-5554\\tdevice\\n"; exit 0 ;;\n'
+                '  *"logcat"*)\n'
+                '    if [ "${FAKE_ADB_FAIL:-0}" = "1" ]; then\n'
+                '      echo "error: no devices/emulators found" >&2\n'
+                "      exit 7\n"
+                "    fi\n"
+                "    printf 'KEEP alpha\\nDROP beta\\n'\n"
+                "    exit 0\n"
+                "    ;;\n"
                 "  *) exit 0 ;;\n"
                 "esac\n",
                 encoding="utf-8",
             )
-            fake_emulator = emulator_dir / "emulator"
-            fake_emulator.write_text(
-                '#!/usr/bin/env bash\necho "Android emulator version 36.1.0.0"\n',
-                encoding="utf-8",
-            )
             os.chmod(fake_adb, 0o755)
-            os.chmod(fake_emulator, 0o755)
-            env = script_env()
-            env["ANDROID_HOME"] = str(sdk)
-            env["PATH"] = str(platform_tools) + os.pathsep + env.get("PATH", "")
-            health_script = SKILLS_DIR / "android-emulator-skill" / "scripts" / "emu_health_check.sh"
-            proc = subprocess.run(
-                ["bash", str(health_script)],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=env,
-                check=False,
+            log_script = (
+                SKILLS_DIR / "android-emulator-skill" / "scripts" / "log_monitor.py"
             )
-            combined = proc.stdout + proc.stderr
+
+            def run_log(args, extra_env=None):
+                env = script_env()
+                env["ANDROID_HOME"] = str(sdk)
+                env["PATH"] = str(empty_bin)
+                env["FAKE_ADB_ARGS_FILE"] = str(args_file)
+                if extra_env:
+                    env.update(extra_env)
+                return subprocess.run(
+                    [sys.executable, "-B", str(log_script)] + args,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    env=env,
+                    cwd=str(log_script.parent),
+                    check=False,
+                )
+
+            # ANDROID_HOME-only discovery with PATH lacking adb.
+            proc = run_log(["--grep", "KEEP", "--serial", "emulator-5554"])
+            args_lines = args_file.read_text(encoding="utf-8").splitlines()
             if (
-                "[6/6]" in combined
-                and "Summary" in combined
-                and "No devices connected or emulators booted" in combined
+                proc.returncode == 0
+                and "KEEP alpha" in proc.stdout
+                and "DROP beta" not in proc.stdout
+                and any("logcat -v color *:V" in line for line in args_lines)
             ):
                 report.ok(
-                    "emu_health_check zero devices",
-                    "warns and reaches Summary under pipefail",
+                    "log_monitor ADB_PATH discovery and grep",
+                    "uses ANDROID_HOME platform-tools/adb with no adb in PATH",
                 )
             else:
                 report.fail(
-                    "emu_health_check zero devices",
-                    f"did not reach Summary with zero devices (exit {proc.returncode})",
+                    "log_monitor ADB_PATH discovery and grep",
+                    f"exit={proc.returncode} stdout={proc.stdout.strip()[:160]!r} stderr={proc.stderr.strip()[:160]!r}",
+                )
+
+            # Tag + priority filter args.
+            args_file.write_text("", encoding="utf-8")
+            proc = run_log(
+                ["--tag", "MyTag", "--priority", "E", "--serial", "emulator-5554"]
+            )
+            args_lines = args_file.read_text(encoding="utf-8").splitlines()
+            if (
+                proc.returncode == 0
+                and any("logcat -v color -s MyTag:E *:S" in line for line in args_lines)
+            ):
+                report.ok(
+                    "log_monitor tag priority args",
+                    "logcat -v color -s MyTag:E *:S",
+                )
+            else:
+                report.fail(
+                    "log_monitor tag priority args",
+                    f"exit={proc.returncode} args={args_lines} stderr={proc.stderr.strip()[:160]!r}",
+                )
+
+            # Failing logcat must exit nonzero with a clear error.
+            proc = run_log(
+                ["--serial", "emulator-5554"], extra_env={"FAKE_ADB_FAIL": "1"}
+            )
+            combined = proc.stdout + proc.stderr
+            if (
+                proc.returncode != 0
+                and "Error:" in combined
+                and "Traceback" not in combined
+            ):
+                report.ok(
+                    "log_monitor failing adb exit code",
+                    f"nonzero exit {proc.returncode} with clear error",
+                )
+            else:
+                report.fail(
+                    "log_monitor failing adb exit code",
+                    f"exit={proc.returncode} output={combined.strip()[:200]!r}",
                 )
     except Exception as exc:
-        report.fail("emu_health_check zero devices", f"harness error: {exc}")
+        report.fail("log_monitor runtime harness", f"harness error: {exc}")
+
+    common_size_harness = f"""
+import importlib.util, pathlib, types
+script_dir = pathlib.Path({script_dir_json})
+spec = importlib.util.spec_from_file_location("common_size_mod", script_dir / "common.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+def set_output(text):
+    mod.run_adb_command = lambda cmd, serial=None, check=True: types.SimpleNamespace(stdout=text, returncode=0)
+set_output("Physical size: 1080x2400\\nOverride size: 1280x1600\\n")
+assert mod.get_screen_size("emu-test") == (1280, 1600)
+set_output("Physical size: 1080x2400\\n")
+assert mod.get_screen_size("emu-test") == (1080, 2400)
+set_output("Override size: 720x1280\\nPhysical size: 1080x2400\\n")
+assert mod.get_screen_size("emu-test") == (720, 1280)
+set_output("garbage\\n")
+assert mod.get_screen_size("emu-test") == (1080, 1920)
+print("COMMON_SIZE_OK")
+"""
+    proc = run_python_harness(common_size_harness)
+    if proc.returncode == 0 and "COMMON_SIZE_OK" in proc.stdout:
+        report.ok(
+            "common get_screen_size override",
+            "prefers Override size, falls back to Physical and default",
+        )
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "common get_screen_size override",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
+    build_cwd_harness = f"""
+import importlib.util, os, pathlib
+script_dir = pathlib.Path({script_dir_json})
+root = script_dir.parents[3]
+os.chdir(script_dir)
+spec = importlib.util.spec_from_file_location("build_cwd_mod", script_dir / "build_and_test.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+calls = []
+class FakePopen:
+    def __init__(self, cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        self.stdout = []
+        self.returncode = 0
+    def wait(self):
+        return 0
+mod.subprocess.Popen = FakePopen
+assert mod.run_gradle_task("help", clean=False, verbose=True) is True
+cmd, kwargs = calls[-1]
+assert kwargs.get("cwd") == str(root), kwargs
+assert cmd == [str(root / "gradlew"), "help"], cmd
+assert "-q" not in cmd, cmd
+assert mod.run_gradle_task("assembleDebug", clean=True, verbose=False) is True
+cmd, kwargs = calls[-1]
+assert kwargs.get("cwd") == str(root), kwargs
+assert cmd == [str(root / "gradlew"), "clean", "assembleDebug", "-q"], cmd
+print("BUILD_CWD_OK")
+"""
+    proc = run_python_harness(build_cwd_harness)
+    if proc.returncode == 0 and "BUILD_CWD_OK" in proc.stdout:
+        report.ok(
+            "build_and_test gradle cwd",
+            "runs from project root with task/clean/verbose preserved",
+        )
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "build_and_test gradle cwd",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
+    jdk17_home = find_jdk17_home()
+    if jdk17_home is None:
+        report.fail(
+            "emu_health_check JDK17 zero devices",
+            "JDK 17+ with javac not found for health runtime test",
+        )
+    else:
+        try:
+            with tempfile.TemporaryDirectory(prefix="monoui-health-test.") as temp_dir:
+                sdk = Path(temp_dir) / "sdk"
+                platform_tools = sdk / "platform-tools"
+                emulator_dir = sdk / "emulator"
+                platform_tools.mkdir(parents=True)
+                emulator_dir.mkdir(parents=True)
+                fake_adb = platform_tools / "adb"
+                fake_adb.write_text(
+                    "#!/usr/bin/env bash\n"
+                    'case "$*" in\n'
+                    '  *"--version"*) echo "Android Debug Bridge version 1.0.41"; exit 0 ;;\n'
+                    '  *"devices"*) printf "List of devices attached\\n"; exit 0 ;;\n'
+                    "  *) exit 0 ;;\n"
+                    "esac\n",
+                    encoding="utf-8",
+                )
+                fake_emulator = emulator_dir / "emulator"
+                fake_emulator.write_text(
+                    '#!/usr/bin/env bash\necho "Android emulator version 36.1.0.0"\n',
+                    encoding="utf-8",
+                )
+                os.chmod(fake_adb, 0o755)
+                os.chmod(fake_emulator, 0o755)
+                env = script_env()
+                env["ANDROID_HOME"] = str(sdk)
+                env["JAVA_HOME"] = str(jdk17_home)
+                env["PATH"] = (
+                    str(jdk17_home / "bin")
+                    + os.pathsep
+                    + str(platform_tools)
+                    + os.pathsep
+                    + env.get("PATH", "")
+                )
+                health_script = SKILLS_DIR / "android-emulator-skill" / "scripts" / "emu_health_check.sh"
+                proc = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env,
+                    check=False,
+                )
+                combined = proc.stdout + proc.stderr
+                if (
+                    proc.returncode == 0
+                    and "[6/6]" in combined
+                    and "Summary" in combined
+                    and "No devices connected or emulators booted" in combined
+                    and "Environment is ready" in combined
+                ):
+                    report.ok(
+                        "emu_health_check JDK17 zero devices",
+                        "JDK17 accepted; zero devices warns and reaches ready Summary",
+                    )
+                else:
+                    report.fail(
+                        "emu_health_check JDK17 zero devices",
+                        f"exit {proc.returncode}; expected ready Summary with zero-device warning",
+                    )
+
+                java8_bin = Path(temp_dir) / "java8-bin"
+                java8_bin.mkdir()
+                fake_java8 = java8_bin / "java"
+                fake_java8.write_text(
+                    '#!/bin/sh\necho \'openjdk version "1.8.0_514"\' >&2\nexit 0\n',
+                    encoding="utf-8",
+                )
+                fake_javac8 = java8_bin / "javac"
+                fake_javac8.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                os.chmod(fake_java8, 0o755)
+                os.chmod(fake_javac8, 0o755)
+                env8 = script_env()
+                env8["ANDROID_HOME"] = str(sdk)
+                env8.pop("JAVA_HOME", None)
+                env8["PATH"] = (
+                    str(java8_bin)
+                    + os.pathsep
+                    + str(platform_tools)
+                    + os.pathsep
+                    + env8.get("PATH", "")
+                )
+                proc8 = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env8,
+                    check=False,
+                )
+                combined8 = proc8.stdout + proc8.stderr
+                if (
+                    proc8.returncode != 0
+                    and "too old" in combined8
+                    and "Summary" in combined8
+                    and "No devices connected or emulators booted" in combined8
+                    and "Checks failed" in combined8
+                    and "Environment is ready" not in combined8
+                ):
+                    report.ok(
+                        "emu_health_check Java8 rejected",
+                        "Java 8 fails JDK17 check with non-ready Summary",
+                    )
+                else:
+                    report.fail(
+                        "emu_health_check Java8 rejected",
+                        f"exit {proc8.returncode}; expected non-ready Summary rejecting Java 8",
+                    )
+        except Exception as exc:
+            report.fail("emu_health_check JDK17 zero devices", f"harness error: {exc}")
 
     try:
         with tempfile.TemporaryDirectory(prefix="monoui-emu-missing.") as temp_dir:
@@ -860,7 +1281,7 @@ print("LOG_OK")
         report.fail("emulator_manage missing emulator", f"harness error: {exc}")
 
     screen_mapper_harness = f"""
-import contextlib, importlib.util, io, json, pathlib, sys, types
+import contextlib, importlib.util, io, json, os, pathlib, sys, types
 script_dir = pathlib.Path({script_dir_json})
 calls = []
 class Completed:
@@ -914,6 +1335,12 @@ with contextlib.redirect_stdout(buf):
     mod.main()
 parsed = json.loads(buf.getvalue())
 assert "Apply Theme" in parsed["buttons"], parsed
+if os.path.exists(mapper.temp_file):
+    os.remove(mapper.temp_file)
+try:
+    os.rmdir("/tmp/monoui-qa")
+except OSError:
+    pass
 print("SCREEN_MAPPER_OK")
 """
     proc = run_python_harness(screen_mapper_harness)
@@ -1065,6 +1492,241 @@ def run_guardrail_regressions(report: Report) -> None:
                 )
     except Exception as exc:
         report.fail("audit_shizuku_ipc negative fixtures", f"harness error: {exc}")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="monoui-manifest-attr-test.") as temp_dir:
+            base = Path(temp_dir)
+            clean_src = base / "clean"
+            clean_src.mkdir()
+            header = (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                '    xmlns:tools="http://schemas.android.com/tools"\n'
+                '    package="com.monoui.app">\n'
+            )
+
+            def run_manifest(name, body):
+                manifest = base / name
+                manifest.write_text(header + body, encoding="utf-8")
+                return subprocess.run(
+                    [
+                        "bash",
+                        str(audit_script),
+                        "--src",
+                        str(clean_src),
+                        "--manifest",
+                        str(manifest),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=script_env(),
+                    check=False,
+                )
+
+            proc = run_manifest(
+                "tools-name-spoof.xml",
+                '    <uses-permission tools:name="android.permission.WRITE_SECURE_SETTINGS" '
+                'android:name="android.permission.INTERNET" />\n'
+                '    <application android:allowBackup="false" android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            if (
+                proc.returncode != 0
+                and "FORBIDDEN MANIFEST" in proc.stdout
+                and "forbidden permission android.permission.INTERNET" in proc.stdout
+            ):
+                report.ok(
+                    "audit_shizuku_ipc tools:name spoof",
+                    "exact android:name selected; INTERNET still fails",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc tools:name spoof",
+                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                )
+
+            proc = run_manifest(
+                "tools-backup-spoof.xml",
+                '    <application tools:allowBackup="false" android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            if (
+                proc.returncode != 0
+                and "FORBIDDEN MANIFEST" in proc.stdout
+                and 'android:allowBackup="false"' in proc.stdout
+            ):
+                report.ok(
+                    "audit_shizuku_ipc tools:allowBackup spoof",
+                    "exact android:allowBackup required",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc tools:allowBackup spoof",
+                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                )
+
+            proc = run_manifest(
+                "tools-name-ignored.xml",
+                '    <uses-permission tools:name="android.permission.INTERNET" '
+                'android:name="android.permission.WRITE_SECURE_SETTINGS" />\n'
+                '    <application android:allowBackup="false" android:label="Good" />\n'
+                "</manifest>\n",
+            )
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+                report.ok(
+                    "audit_shizuku_ipc ignores tools namespace",
+                    "tools:name INTERNET ignored when android:name is allowed",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc ignores tools namespace",
+                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                )
+    except Exception as exc:
+        report.fail("audit_shizuku_ipc manifest attribute tests", f"harness error: {exc}")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="monoui-budget-layout-test.") as temp_dir:
+            root = Path(temp_dir) / "project"
+            apk_dir = root / "app" / "build" / "outputs" / "apk" / "release"
+            apk_dir.mkdir(parents=True)
+            apk = apk_dir / "app-release.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("AndroidManifest.xml", b"manifest")
+            gradlew = root / "gradlew"
+            gradlew.write_text(
+                "#!/bin/sh\necho '--- dev.rikka.shizuku:api:13.1.5'\nexit 0\n",
+                encoding="utf-8",
+            )
+            os.chmod(gradlew, 0o755)
+            fake_home = root / "home"
+            jdk_bin = fake_home / ".local" / "opt" / "jdk17" / "bin"
+            jdk_bin.mkdir(parents=True)
+            fake_java = jdk_bin / "java"
+            fake_java.write_text(
+                '#!/bin/sh\necho \'openjdk version "17.0.1"\' >&2\nexit 0\n',
+                encoding="utf-8",
+            )
+            os.chmod(fake_java, 0o755)
+            env = script_env()
+            env["HOME"] = str(fake_home)
+            env.pop("JAVA_HOME", None)
+            budget_script = (
+                SKILLS_DIR / "monoui-zero-bloat-java" / "scripts" / "check_apk_budget.sh"
+            )
+
+            def run_budget():
+                return subprocess.run(
+                    ["bash", str(budget_script), "--root", str(root)],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    env=env,
+                    check=False,
+                )
+
+            proc_clean = run_budget()
+            clean_ok = (
+                proc_clean.returncode == 0
+                and "RESULT: PASS" in proc_clean.stdout
+                and "forbidden_deps=0" in proc_clean.stdout
+            )
+            res_dir = root / "app" / "src" / "main" / "res"
+            res_dir.mkdir(parents=True)
+            target = root / "layout-target"
+            target.mkdir()
+            os.symlink(str(target), str(res_dir / "layout"))
+            proc_link = run_budget()
+            combined = proc_link.stdout + proc_link.stderr
+            if (
+                clean_ok
+                and proc_link.returncode != 0
+                and "forbidden res/layout symlink" in combined
+                and "RESULT: FAIL" in combined
+            ):
+                report.ok(
+                    "check_apk_budget symlink layout",
+                    "clean temp root passes; res/layout symlink fails",
+                )
+            else:
+                report.fail(
+                    "check_apk_budget symlink layout",
+                    f"clean_rc={proc_clean.returncode} link_rc={proc_link.returncode} output={combined.strip()[:200]!r}",
+                )
+    except Exception as exc:
+        report.fail("check_apk_budget symlink layout", f"harness error: {exc}")
+
+    try:
+        gate_script = (
+            SKILLS_DIR / "adversarial-android-review" / "scripts" / "run_full_gate.sh"
+        )
+        with tempfile.TemporaryDirectory(prefix="monoui-gate-xml-test.") as temp_dir:
+            base = Path(temp_dir)
+
+            def write_xml(name, tests, skipped=0, failures=0, errors=0):
+                directory = base / name
+                directory.mkdir()
+                (directory / "TEST-fixture.xml").write_text(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    f'<testsuite name="Fixture" tests="{tests}" skipped="{skipped}" '
+                    f'failures="{failures}" errors="{errors}"></testsuite>\n',
+                    encoding="utf-8",
+                )
+                return directory
+
+            def run_gate(directory):
+                return subprocess.run(
+                    ["bash", str(gate_script), "--check-test-results", str(directory)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=script_env(),
+                    check=False,
+                )
+
+            proc = run_gate(write_xml("ok", 44))
+            if (
+                proc.returncode == 0
+                and "RESULT: PASS" in proc.stdout
+                and "44/44 executed" in proc.stdout
+            ):
+                report.ok(
+                    "run_full_gate test stats accepts clean 44",
+                    "44/44 executed, 0 skipped/failures/errors",
+                )
+            else:
+                report.fail(
+                    "run_full_gate test stats accepts clean 44",
+                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                )
+
+            negative_cases = [
+                ("skipped", (44, 1, 0, 0), "must have 0 skipped"),
+                ("failures", (44, 0, 1, 0), "must have 0 failures"),
+                ("errors", (44, 0, 0, 1), "must have 0 failures and 0 errors"),
+                ("below baseline", (43, 0, 0, 0), "expected at least 44"),
+            ]
+            for label, values, expected_text in negative_cases:
+                slug = label.replace(" ", "-")
+                proc = run_gate(write_xml(slug, *values))
+                combined = proc.stdout + proc.stderr
+                if (
+                    proc.returncode != 0
+                    and "RESULT: FAIL" in combined
+                    and expected_text in combined
+                ):
+                    report.ok(
+                        f"run_full_gate test stats rejects {label}",
+                        expected_text,
+                    )
+                else:
+                    report.fail(
+                        f"run_full_gate test stats rejects {label}",
+                        f"exit {proc.returncode} output={combined.strip()[:200]!r}",
+                    )
+    except Exception as exc:
+        report.fail("run_full_gate test stats", f"harness error: {exc}")
 
 
 def run_python_script_health(report: Report) -> dict:
@@ -1486,6 +2148,51 @@ def main() -> int:
             report.fail(
                 f"trigger[{index}] {prompt}",
                 f"mode={mode}; expected={','.join(sorted(expected))}; "
+                f"nonzero={'; '.join(nonzero) if nonzero else 'none'}; "
+                f"{'; '.join(reasons)}",
+            )
+    for index, (prompt, expected_winner, excluded) in enumerate(
+        NEGATIVE_ROUTING_CASES, 1
+    ):
+        names = set(descriptions.keys()) | {expected_winner} | set(excluded)
+        scores = {
+            name: score_skill(prompt, descriptions.get(name, ""))
+            for name in names
+        }
+        overall_max = max(scores.values()) if scores else 0
+        top_names = sorted(
+            name for name, value in scores.items() if value == overall_max and value > 0
+        )
+        expected_score = scores.get(expected_winner, 0)
+        winner_ok = expected_score > 0 and expected_score == overall_max
+        excluded_ok = all(
+            scores.get(name, 0) < overall_max for name in excluded
+        ) and not (set(excluded) & set(top_names))
+        if winner_ok and excluded_ok:
+            report.ok(
+                f"negative-trigger[{index}] {prompt}",
+                f"expected={expected_winner}; excluded={','.join(sorted(excluded))}; "
+                f"top={','.join(top_names)}; score={overall_max}",
+            )
+        else:
+            reasons = []
+            if not winner_ok:
+                reasons.append(
+                    f"expected {expected_winner} to win (score {expected_score}, max {overall_max})"
+                )
+            if not excluded_ok:
+                reasons.append(
+                    f"excluded skills won or tied: {', '.join(sorted(excluded))}"
+                )
+            nonzero = [
+                f"{name}={value}"
+                for name, value in sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+                if value > 0
+            ]
+            report.fail(
+                f"negative-trigger[{index}] {prompt}",
+                f"expected={expected_winner}; excluded={','.join(sorted(excluded))}; "
+                f"top={','.join(top_names)}; "
                 f"nonzero={'; '.join(nonzero) if nonzero else 'none'}; "
                 f"{'; '.join(reasons)}",
             )

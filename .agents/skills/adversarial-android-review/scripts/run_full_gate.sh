@@ -111,25 +111,86 @@ detect_jdk17() {
     return 1
 }
 
-count_xml_tests() {
+parse_xml_test_stats() {
     local dir="$1"
-    local files=()
-    shopt -s nullglob
-    files=( "$dir"/TEST-*.xml )
-    shopt -u nullglob
-    if (( ${#files[@]} == 0 )); then
+    python3 - "$dir" <<'PY'
+import glob
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+dir_path = sys.argv[1]
+files = sorted(glob.glob(os.path.join(dir_path, "TEST-*.xml")))
+if not files:
+    print("no TEST-*.xml files in " + dir_path, file=sys.stderr)
+    sys.exit(1)
+totals = {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
+for path in files:
+    try:
+        root = ET.parse(path).getroot()
+    except Exception as exc:
+        print("cannot parse %s: %s" % (path, exc), file=sys.stderr)
+        sys.exit(2)
+    tag = root.tag.rsplit("}", 1)[-1]
+    if tag != "testsuite":
+        print("unexpected root <%s> in %s" % (tag, path), file=sys.stderr)
+        sys.exit(2)
+    for key in totals:
+        raw = root.attrib.get(key)
+        if raw is None:
+            print("%s missing %s attribute" % (path, key), file=sys.stderr)
+            sys.exit(2)
+        try:
+            value = int(raw)
+        except ValueError:
+            print("%s has non-integer %s=%r" % (path, key, raw), file=sys.stderr)
+            sys.exit(2)
+        if value < 0:
+            print("%s has negative %s=%r" % (path, key, raw), file=sys.stderr)
+            sys.exit(2)
+        totals[key] += value
+print("%d %d %d %d" % (
+    totals["tests"], totals["skipped"], totals["failures"], totals["errors"]
+))
+PY
+}
+
+evaluate_test_results() {
+    local dir="$1"
+    local stats=""
+    local total skipped failures errors executed
+    TEST_STATS_DETAIL=""
+    TEST_STATS_ERROR=""
+    if ! stats="$(parse_xml_test_stats "$dir")"; then
+        TEST_STATS_DETAIL="missing or unparseable TEST-*.xml in ${dir}"
+        TEST_STATS_ERROR="test result XML missing or unparseable"
+        return 2
+    fi
+    read -r total skipped failures errors <<< "$stats"
+    if [[ ! "$total" =~ ^[0-9]+$ || ! "$skipped" =~ ^[0-9]+$ ||
+          ! "$failures" =~ ^[0-9]+$ || ! "$errors" =~ ^[0-9]+$ ]]; then
+        TEST_STATS_DETAIL="unparseable TEST-*.xml stats: ${stats}"
+        TEST_STATS_ERROR="test result XML stats unparseable"
+        return 2
+    fi
+    executed=$(( total - skipped ))
+    if (( executed < 0 )); then
+        executed=0
+    fi
+    TEST_STATS_DETAIL="${executed}/${total} executed (${skipped} skipped, ${failures} failures, ${errors} errors; baseline ${BASELINE_TESTS})"
+    if (( failures != 0 || errors != 0 )); then
+        TEST_STATS_ERROR="unit tests must have 0 failures and 0 errors (got ${failures} failures, ${errors} errors)"
         return 1
     fi
-    local total=0
-    local f n
-    for f in "${files[@]}"; do
-        n="$( { grep -m1 -oE 'tests="[0-9]+"' "$f" || true; } | head -n1 | tr -cd '0-9' )"
-        if [[ -z "$n" ]]; then
-            return 2
-        fi
-        total=$(( total + n ))
-    done
-    printf '%s\n' "$total"
+    if (( skipped != 0 )); then
+        TEST_STATS_ERROR="unit tests must have 0 skipped tests (got ${skipped} skipped of ${total})"
+        return 1
+    fi
+    if (( executed < BASELINE_TESTS )); then
+        TEST_STATS_ERROR="expected at least ${BASELINE_TESTS} executed tests, got ${executed}/${total}"
+        return 1
+    fi
+    return 0
 }
 
 count_xml_matches() {
@@ -137,6 +198,27 @@ count_xml_matches() {
     local pattern="$2"
     { grep -oE "$pattern" "$file" || true; } | wc -l | tr -d '[:space:]'
 }
+
+if (( $# > 0 )); then
+    if [[ "$1" == "--check-test-results" ]]; then
+        if (( $# != 2 )); then
+            printf 'ERROR: --check-test-results requires a directory\n' >&2
+            exit 2
+        fi
+        if evaluate_test_results "$2"; then
+            printf '%s\n' "$TEST_STATS_DETAIL"
+            printf 'RESULT: PASS\n'
+            exit 0
+        else
+            printf '%s\n' "${TEST_STATS_DETAIL:-missing or unparseable TEST-*.xml}" >&2
+            printf 'ERROR: %s\n' "${TEST_STATS_ERROR:-test result XML missing or unparseable}" >&2
+            printf 'RESULT: FAIL\n'
+            exit 1
+        fi
+    fi
+    printf 'ERROR: unknown option: %s\n' "$1" >&2
+    exit 2
+fi
 
 if ! detect_jdk17; then
     printf 'ERROR: JDK 17+ not found. Point JAVA_HOME at JDK 17 or install one at %s/.local/opt/jdk17, /usr/lib/jvm/java-17-openjdk, /usr/lib/jvm/java-17-openjdk-amd64, or /usr/lib/jvm/temurin-17-jdk-amd64.\n' "${HOME:-}" >&2
@@ -151,15 +233,12 @@ else
     fail_gate 0 "Gradle testDebugUnitTest failed" "testDebugUnitTest exited nonzero"
 fi
 results_dir="$ROOT_DIR/app/build/test-results/testDebugUnitTest"
-test_count=""
-if ! test_count="$(count_xml_tests "$results_dir")"; then
-    fail_gate 0 "TEST-*.xml missing or unparseable in test-results/testDebugUnitTest" "test result XML missing or unparseable"
+if evaluate_test_results "$results_dir"; then
+    mark_pass 0 "${TEST_STATS_DETAIL}"
+    printf 'Unit tests passed: %s\n' "${TEST_STATS_DETAIL}"
+else
+    fail_gate 0 "${TEST_STATS_DETAIL:-missing or unparseable TEST-*.xml}" "${TEST_STATS_ERROR:-test result XML missing or unparseable}"
 fi
-if (( test_count < BASELINE_TESTS )); then
-    fail_gate 0 "${test_count} tests (below ${BASELINE_TESTS} baseline)" "expected at least ${BASELINE_TESTS} tests, got ${test_count}"
-fi
-mark_pass 0 "${test_count} tests passing (baseline ${BASELINE_TESTS})"
-printf 'Unit tests passed: %s tests\n' "$test_count"
 
 # 2. Lint release
 if ( cd "$ROOT_DIR" && ./gradlew lintRelease --console=plain ); then

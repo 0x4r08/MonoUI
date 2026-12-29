@@ -1,6 +1,6 @@
 ---
 name: extracting-logs-with-logcat
-description: Use this skill to capture and filter Android device logs with `adb logcat`: dump snapshots using `-d`, select the crash buffer with `-b crash`, filter by process with `--pid` and `pidof -s`, and strip `Log.d` in release with R8 `-assumenosideeffects`. Use for crash triage, smoke-test evidence, and MonoUI `SecurityException` or `FATAL EXCEPTION` checks; Do NOT use for screenshots, input injection, or installing APKs.
+description: "Use this skill to capture and filter Android device logs with `adb logcat`: dump snapshots using `-d`, select the crash buffer with `-b crash`, filter by process with `--pid` and `pidof -s`, and strip `Log.d` in release with R8 `-assumenosideeffects`. Use for crash triage, smoke-test evidence, and MonoUI `SecurityException` or `FATAL EXCEPTION` checks; Do NOT use for screenshots, input injection, or installing APKs."
 ---
 
 # Extracting Logs With logcat (skydoves upstream, adapted)

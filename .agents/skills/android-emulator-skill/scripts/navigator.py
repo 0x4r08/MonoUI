@@ -53,7 +53,7 @@ class Navigator:
         try:
             run_adb_command(["shell", "input", "tap", str(x), str(y)], self.serial)
             return True
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, OSError):
             return False
 
     def enter_text(self, text):
@@ -63,7 +63,7 @@ class Navigator:
             safe_text = shlex.quote(text).replace(" ", "%s")
             run_adb_command(["shell", "input", "text", safe_text], self.serial)
             return True
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, OSError):
             return False
 
 def main():
@@ -94,7 +94,11 @@ def main():
 
     # Tap at coordinates
     if args.tap_at:
-        x, y = map(int, args.tap_at.split(","))
+        try:
+            x, y = map(int, args.tap_at.split(","))
+        except ValueError:
+            print("Invalid --tap-at coordinates; expected x,y")
+            sys.exit(1)
         if navigator.tap(x, y):
             print(f"Tapped at {x},{y}")
         else:
@@ -116,12 +120,14 @@ def main():
 
         print(f"Found: {element.get('class')} '{element.get('text')}' at {element.get('bounds')}")
 
+        tapped = False
         if args.tap:
             bounds = element.get("bounds")
             if bounds:
                 cx, cy = bounds["center_x"], bounds["center_y"]
                 if navigator.tap(cx, cy):
                     print(f"Tapped at {cx},{cy}")
+                    tapped = True
                 else:
                     print("Failed to tap")
                     sys.exit(1)
@@ -130,10 +136,20 @@ def main():
                 sys.exit(1)
 
         if args.enter_text:
-            # Tap first to focus if needed (optional, but good practice)
-            if args.tap:
-                time.sleep(0.5)
-            
+            if not tapped:
+                bounds = element.get("bounds")
+                if bounds:
+                    cx, cy = bounds["center_x"], bounds["center_y"]
+                    if navigator.tap(cx, cy):
+                        print(f"Tapped at {cx},{cy}")
+                        tapped = True
+                    else:
+                        print("Failed to tap")
+                        sys.exit(1)
+                else:
+                    print("Element has no bounds")
+                    sys.exit(1)
+            time.sleep(0.5)
             if navigator.enter_text(args.enter_text):
                 print(f"Entered text: {args.enter_text}")
             else:

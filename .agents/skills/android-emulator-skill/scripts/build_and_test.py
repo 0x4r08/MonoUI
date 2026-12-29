@@ -33,12 +33,14 @@ def run_gradle_task(task, clean=False, verbose=False):
     if not verbose:
         cmd.append("-q") # Quiet mode
 
+    project_dir = os.path.dirname(os.path.abspath(gradlew))
     print(f"Running: {' '.join(cmd)}")
-    
+
     try:
         process = subprocess.Popen(
-            cmd, 
-            stdout=subprocess.PIPE, 
+            cmd,
+            cwd=project_dir,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True
         )

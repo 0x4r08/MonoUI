@@ -99,16 +99,33 @@ def resolve_serial(serial: Optional[str] = None) -> str:
     raise RuntimeError(f"Multiple devices connected: {', '.join(devices)}. Please specify one with --serial.")
 
 def get_screen_size(serial: str) -> Tuple[int, int]:
-    """Get screen width and height in pixels."""
+    """Get screen width and height in pixels, preferring Override size when set."""
     result = run_adb_command(["shell", "wm", "size"], serial=serial)
-    # Output: Physical size: 1080x2400
-    try:
-        if result.stdout:
-            line = result.stdout.strip().splitlines()[0]
-            if "Physical size:" in line:
-                size_str = line.split(":")[-1].strip()
+    # Output may contain both lines:
+    # Physical size: 1080x2400
+    # Override size: 1280x1600
+    physical = None
+    override = None
+    if result.stdout:
+        for line in result.stdout.splitlines():
+            text = line.strip()
+            if text.startswith("Override size:"):
+                prefix = "Override size:"
+            elif text.startswith("Physical size:"):
+                prefix = "Physical size:"
+            else:
+                continue
+            size_str = text[len(prefix):].strip()
+            try:
                 width, height = map(int, size_str.split("x"))
-                return width, height
-    except Exception:
-        pass
+            except ValueError:
+                continue
+            if prefix == "Override size:":
+                override = (width, height)
+            else:
+                physical = (width, height)
+    if override is not None:
+        return override
+    if physical is not None:
+        return physical
     return (1080, 1920) # Default fallback

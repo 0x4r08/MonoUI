@@ -9,7 +9,7 @@ import argparse
 import re
 import sys
 import subprocess
-from common import resolve_serial, run_adb_command
+from common import resolve_serial, run_adb_command, ADB_PATH
 
 def main():
     parser = argparse.ArgumentParser(description="Monitor Android Logs")
@@ -24,20 +24,24 @@ def main():
 
     try:
         serial = resolve_serial(args.serial)
-    except RuntimeError as e:
-        print(f"Error: {e}")
+    except (RuntimeError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
     if args.clear:
-        run_adb_command(["logcat", "-c"], serial)
+        try:
+            run_adb_command(["logcat", "-c"], serial)
+        except (subprocess.CalledProcessError, OSError) as e:
+            print(f"Error: failed to clear logs: {e}", file=sys.stderr)
+            sys.exit(1)
         print("Logs cleared.")
 
-    cmd = ["logcat", "-v", "color", f"*:{args.priority}"]
-
     if args.tag:
-        cmd = ["logcat", "-v", "color", "-s", args.tag]
+        cmd = ["logcat", "-v", "color", "-s", f"{args.tag}:{args.priority}", "*:S"]
+    else:
+        cmd = ["logcat", "-v", "color", f"*:{args.priority}"]
 
-    full_cmd = ["adb"]
+    full_cmd = [ADB_PATH]
     if serial:
         full_cmd.extend(["-s", serial])
     full_cmd.extend(cmd)
@@ -78,7 +82,10 @@ def main():
             if pattern is None or pattern.search(line):
                 sys.stdout.write(line)
                 sys.stdout.flush()
-        process.wait()
+        return_code = process.wait()
+        if return_code != 0:
+            print(f"Error: adb logcat exited with code {return_code}", file=sys.stderr)
+            sys.exit(return_code if return_code > 0 else 1)
     except KeyboardInterrupt:
         if process is not None:
             try:
@@ -86,6 +93,9 @@ def main():
             except Exception:
                 pass
         sys.exit(0)
+    except OSError as e:
+        print(f"Error: failed to run adb: {e}", file=sys.stderr)
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

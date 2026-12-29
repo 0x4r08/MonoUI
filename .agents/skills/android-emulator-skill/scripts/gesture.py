@@ -18,6 +18,10 @@ def perform_swipe(serial, direction, duration=300):
     - Left: swipe from right to left
     - Right: swipe from left to right
     """
+    if direction not in ("up", "down", "left", "right"):
+        print(f"Failed to swipe {direction}: invalid direction")
+        return False
+
     width, height = get_size(serial)
     
     # Safe margins (10%)
@@ -48,8 +52,10 @@ def perform_swipe(serial, direction, duration=300):
     try:
         run_adb_command(cmd, serial)
         print(f"Swiped {direction}")
-    except subprocess.CalledProcessError:
+        return True
+    except (subprocess.CalledProcessError, OSError):
         print(f"Failed to swipe {direction}")
+        return False
 
 def main():
     parser = argparse.ArgumentParser(description="Perform gestures on Android")
@@ -67,11 +73,13 @@ def main():
         sys.exit(1)
         
     if args.swipe:
-        perform_swipe(serial, args.swipe, args.duration)
+        if not perform_swipe(serial, args.swipe, args.duration):
+            sys.exit(1)
     elif args.scroll:
         # Scroll down content usually means swiping up finger, but 'scroll down' command usually implies moving content down (swiping down)
         # We'll just map scroll to swipe for now to keep it simple
-        perform_swipe(serial, args.scroll, args.duration)
+        if not perform_swipe(serial, args.scroll, args.duration):
+            sys.exit(1)
     else:
         parser.print_help()
 

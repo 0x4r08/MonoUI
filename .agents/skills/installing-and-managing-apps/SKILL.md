@@ -1,6 +1,6 @@
 ---
 name: installing-and-managing-apps
-description: Use this skill to install, inspect, reset, and manage Android apps via `adb install` and `pm`: `-r`, `-d`, `-t`, `-g`, `adb install-multiple`, `pm clear`, `pm grant`, `pm revoke`, and `pm list packages`. Use for MonoUI release APK installs, `WRITE_SECURE_SETTINGS` grants or revocations, and hermetic app-data resets; Do NOT use for UI input or gesture automation, logcat capture, or editing app code.
+description: "Use this skill to install, inspect, reset, and manage Android apps via `adb install` and `pm`: `-r`, `-d`, `-t`, `-g`, `adb install-multiple`, `pm clear`, `pm grant`, `pm revoke`, and `pm list packages`. Use for MonoUI release APK installs, `WRITE_SECURE_SETTINGS` grants or revocations, and hermetic app-data resets; Do NOT use for UI input or gesture automation, logcat capture, or editing app code."
 ---
 
 # Installing and Managing Apps (skydoves upstream, adapted)

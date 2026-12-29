@@ -32,11 +32,15 @@ Wear, TV, and Car skills were excluded.
   to `set -euo pipefail` with `${ANDROID_HOME:-}` guards, pipefail-safe
   zero-device counting, and macOS plus Linux SDK probing. Removed the
   angle-bracket serial placeholder and corrected vendored script defects:
-  `gesture.py` import, missing `time` import in `navigator.py`, Python-side
-  `--grep` filtering in `log_monitor.py`, `screen_mapper.py` `/tmp/monoui-qa`
-  output plus device dump cleanup and verbose output, and clean missing-emulator
-  errors in `emulator_manage.py`. Removed nonfunctional upstream `--json` flags
-  and documentation from `app_launcher.py`, `build_and_test.py`, and
+  `gesture.py` import and nonzero failure exit, missing `time` import plus
+  automatic focus before text in `navigator.py`, Python-side `--grep` filtering,
+  `common.ADB_PATH` discovery, tag-plus-priority filtering, and nonzero failure
+  propagation in `log_monitor.py`, `/tmp/monoui-qa` output plus device dump
+  cleanup and verbose output in `screen_mapper.py`, override-size preference in
+  `common.py`, Gradle working directory in `build_and_test.py`, JDK 17 and
+  javac validation in `emu_health_check.sh`, and clean missing-emulator errors in
+  `emulator_manage.py`. Removed nonfunctional upstream `--json` flags and
+  documentation from `app_launcher.py`, `build_and_test.py`, and
   `emulator_manage.py`, plus other unsupported flag claims. Upstream license
   retained.
 - **No fallback needed:** all three upstream repositories were reachable and
