@@ -57,6 +57,22 @@ Requires JDK 17 and Android SDK platform 36 (`ANDROID_HOME` set or `local.proper
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
+### Release signing
+
+Release builds resolve signing material in this order:
+
+1. Environment variables `MONOUI_KEYSTORE_PATH`, `MONOUI_KEYSTORE_PASSWORD`, `MONOUI_KEY_ALIAS`, and `MONOUI_KEY_PASSWORD`.
+2. A properties file selected by `MONOUI_KEYSTORE_PROPS` (or the default `keystore.properties` in the repo root, which is ignored by Git) with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`.
+
+Official releases pass `-PrequireReleaseSigning=true`, which fails closed with a Gradle error if no valid keystore configuration/file is found:
+
+```bash
+MONOUI_KEYSTORE_PROPS=/path/to/keystore.properties \
+  ./gradlew clean :app:assembleRelease -PrequireReleaseSigning=true
+```
+
+Without `-PrequireReleaseSigning=true`, contributor and generic CI builds fall back to the debug signing key so clean checkouts remain reproducible without private keys. Never commit `*.jks`, `*.keystore`, `keystore.properties`, or `*.pk8` files, and never print or log keystore passwords.
+
 ## Device verification
 
 ```bash

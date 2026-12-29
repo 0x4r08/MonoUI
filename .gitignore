@@ -15,6 +15,12 @@ local.properties
 backup_moto_theme.txt
 scripts/backup_moto_theme.txt
 
+# Release signing secrets (never commit)
+*.jks
+*.keystore
+keystore.properties
+*.pk8
+
 # Captures & logs
 captures/
 *.log

@@ -38,6 +38,14 @@ Read this file first, then load the exact skill from `.agents/skills/` for the t
   `destroyForcibly()`, 4096-char bounded drained capture), never `sh -c` /
   `Runtime.exec(String)`; AIDL keeps destroy 16777114, grantSecureSettings 1,
   and setThemedIcons 2.
+- **Release signing.** `app/build.gradle.kts` resolves release signing from
+  `MONOUI_KEYSTORE_PATH`/`MONOUI_KEYSTORE_PASSWORD`/`MONOUI_KEY_ALIAS`/
+  `MONOUI_KEY_PASSWORD` env vars first, then `MONOUI_KEYSTORE_PROPS` or
+  root `keystore.properties`; `-PrequireReleaseSigning=true` throws a
+  `GradleException` when no valid keystore/file exists (fail closed), while
+  builds without that flag fall back to debug signing. Never commit `*.jks`,
+  `*.keystore`, `keystore.properties`, or `*.pk8`; never echo keystore
+  passwords to stdout, logs, docs, or Git.
 - **Lifecycle.** Live v1.2.0 `MainActivity` preserves hex/style/last-valid,
   mono-intent, wallpaper filter/design/target/URI, and icon UI state across
   Monet-triggered recreation and rotation, guards UI listener recursion with
