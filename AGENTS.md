@@ -23,9 +23,11 @@ Read this file first, then load the exact skill from `.agents/skills/` for the t
   permissions, and only `WRITE_SECURE_SETTINGS` (granted by Shizuku shell-UID
   one-shot `UserService` or ADB fallback). All shell execution uses allowlisted
   `ProcessBuilder(String[])`, never `sh -c` / `Runtime.exec(String)`.
-- **Lifecycle.** `MainActivity` preserves hex/style/last-valid state across
-  Monet-triggered recreation, guards UI listener recursion with `isSyncingUi`,
-  handles `WindowInsets.Type.systemBars()`, and centers at max 600dp on tablets.
+- **Lifecycle.** Live v1.1.0 `MainActivity` preserves hex/style/last-valid
+  state across Monet-triggered recreation, guards UI listener recursion with
+  `isSyncingUi`, and handles `WindowInsets.Type.systemBars()`. A centered
+  max-600dp column on tablets is a planned v1.2.0/new-work UI requirement and
+  is not implemented in live v1.1.0 yet.
 - **Project layout.** Core `app/src/main/java/com/monoui/app/core/`, Shizuku
   `.../grant/` with AIDL `app/src/main/aidl/com/monoui/app/grant/IPrivilegeService.aidl`,
   tiles `.../tiles/`, UI `.../ui/`; R8 rules in `app/proguard-rules.pro`.

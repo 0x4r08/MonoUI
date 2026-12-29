@@ -145,9 +145,14 @@ v1.2.0 Wallpaper Studio code.
 
 ### 9. Verification gate
 
-Run from the repo root; the gate auto-detects JDK 17.
+JDK 17 is required. `run_full_gate.sh` auto-detects JDK 17; for direct
+`./gradlew` commands export it first (adjust the path if your JDK 17 lives
+elsewhere):
 
 ```bash
+export JAVA_HOME="$HOME/.local/opt/jdk17"
+export PATH="$JAVA_HOME/bin:$PATH"
+java -version                # must report 17.x
 ./gradlew testDebugUnitTest --console=plain
 ./gradlew lintRelease --console=plain
 ./gradlew assembleRelease --console=plain

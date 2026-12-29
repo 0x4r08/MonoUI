@@ -263,10 +263,11 @@ Checklist:
   foldables at 600dp or wider keep natural bounds with long edge capped at
   3840px; center-crop uses max of scale factors, wider source crops X, taller
   source crops Y, long integer math and clamps; no stretch.
-- ColorMatrix constants match reference exactly: TRUE_GRAYSCALE weight rows
-  0.299/0.587/0.114; NOIR_HIGH_CONTRAST rows 0.4485/0.8805/0.171 offset -0.30;
-  OLED_DIMMED rows 0.22425/0.44025/0.0855; SOFT_MATTE rows
-  0.2392/0.4696/0.0912 offset 0.08; alpha row `[0, 0, 0, 1, 0]` everywhere.
+- ColorMatrix constants match reference exactly in 0..255 matrix units:
+  TRUE_GRAYSCALE weight rows 0.299/0.587/0.114 offset 0; NOIR_HIGH_CONTRAST
+  rows 0.4485/0.8805/0.171 offset -76.5; OLED_DIMMED rows
+  0.22425/0.44025/0.0855 offset 0; SOFT_MATTE rows 0.2392/0.4696/0.0912 offset
+  20.4; alpha row `[0, 0, 0, 1, 0]` everywhere.
 - Theme integrity: wallpaper updates must not clobber managed keys or
   `"color_source": "preset"`; never bypass `ThemeEngine`/`ThemeJsonMerger`
   with direct `Settings.Secure` writes.

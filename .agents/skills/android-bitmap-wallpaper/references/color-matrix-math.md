@@ -27,6 +27,12 @@ columns R, G, B, A, offset. The fifth column (offset) is in 0..255 color
 units. Output channels clamp to 0..255 when drawn or filtered. All four
 recipes preserve source alpha by keeping alpha row `[0, 0, 0, 1, 0]`.
 
+The luminance formulas below are written in normalized 0..1 units
+(`L01 = L / 255`). A ColorMatrix multiplies 0..255 channel samples directly,
+so every constant term must be multiplied by 255 to produce its matrix offset:
+`output = gain * L + constant * 255`. For example, normalized offset `-0.30`
+becomes matrix offset `-0.30 * 255 = -76.5`.
+
 ### TRUE_GRAYSCALE
 
 Rows: `[0.299, 0.587, 0.114, 0, 0]` repeated for R, G, B; alpha row
@@ -43,21 +49,22 @@ private static final float[] TRUE_GRAYSCALE = {
 
 ### NOIR_HIGH_CONTRAST
 
-Formula: `1.5 * L - 0.30`.
+Normalized formula (0..1 luminance): `1.5 * L01 - 0.30`.
+Matrix formula (0..255 units): `1.5 * L - 76.5` (offset `-0.30 * 255 = -76.5`).
 
 - `1.5 * 0.299 = 0.4485`
 - `1.5 * 0.587 = 0.8805`
 - `1.5 * 0.114 = 0.171`
-- offset = `-0.30`
+- offset = `-0.30 * 255 = -76.5` (0..255 matrix units)
 
-Rows: `[0.4485, 0.8805, 0.171, 0, -0.30]` repeated for R, G, B; alpha row
+Rows: `[0.4485, 0.8805, 0.171, 0, -76.5]` repeated for R, G, B; alpha row
 `[0, 0, 0, 1, 0]`.
 
 ```java
 private static final float[] NOIR_HIGH_CONTRAST = {
-    0.4485f, 0.8805f, 0.171f, 0f, -0.30f,
-    0.4485f, 0.8805f, 0.171f, 0f, -0.30f,
-    0.4485f, 0.8805f, 0.171f, 0f, -0.30f,
+    0.4485f, 0.8805f, 0.171f, 0f, -76.5f,
+    0.4485f, 0.8805f, 0.171f, 0f, -76.5f,
+    0.4485f, 0.8805f, 0.171f, 0f, -76.5f,
     0f,      0f,      0f,     1f, 0f
 };
 ```
@@ -88,21 +95,22 @@ private static final float[] OLED_DIMMED = {
 
 ### SOFT_MATTE
 
-Formula: `0.80 * L + 0.08`.
+Normalized formula (0..1 luminance): `0.80 * L01 + 0.08`.
+Matrix formula (0..255 units): `0.80 * L + 20.4` (offset `0.08 * 255 = 20.4`).
 
 - `0.80 * 0.299 = 0.2392`
 - `0.80 * 0.587 = 0.4696`
 - `0.80 * 0.114 = 0.0912`
-- offset = `0.08`
+- offset = `0.08 * 255 = 20.4` (0..255 matrix units)
 
-Rows: `[0.2392, 0.4696, 0.0912, 0, 0.08]` repeated for R, G, B; alpha row
+Rows: `[0.2392, 0.4696, 0.0912, 0, 20.4]` repeated for R, G, B; alpha row
 `[0, 0, 0, 1, 0]`.
 
 ```java
 private static final float[] SOFT_MATTE = {
-    0.2392f, 0.4696f, 0.0912f, 0f, 0.08f,
-    0.2392f, 0.4696f, 0.0912f, 0f, 0.08f,
-    0.2392f, 0.4696f, 0.0912f, 0f, 0.08f,
+    0.2392f, 0.4696f, 0.0912f, 0f, 20.4f,
+    0.2392f, 0.4696f, 0.0912f, 0f, 20.4f,
+    0.2392f, 0.4696f, 0.0912f, 0f, 20.4f,
     0f,      0f,      0f,      1f, 0f
 };
 ```

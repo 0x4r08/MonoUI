@@ -179,7 +179,7 @@ while IFS= read -r -d '' layout_dir; do
 done < <(
     find "$ROOT_DIR" \
         \( -type d \( -name .git -o -name build -o -name .gradle -o -name .idea \) -prune \) -o \
-        \( -type d -path '*/res/layout' -print0 \)
+        \( -type d -path '*/res/layout*' -print0 \)
 )
 if (( layout_found )); then
     record_failure "A res/layout directory exists in the repository (outside .git and build outputs)"

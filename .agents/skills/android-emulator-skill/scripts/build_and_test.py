@@ -73,7 +73,6 @@ def main():
     parser.add_argument("--test", action="store_true", help="Run connectedAndroidTest")
     parser.add_argument("--clean", action="store_true", help="Run clean before task")
     parser.add_argument("--verbose", action="store_true", help="Show full gradle output")
-    parser.add_argument("--json", action="store_true", help="Output JSON summary")
 
     args = parser.parse_args()
 

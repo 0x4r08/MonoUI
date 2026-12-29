@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -125,8 +126,9 @@ def read_text(path: Path) -> str:
 def double_quote_closed(value: str) -> bool:
     if not value.startswith('"'):
         return False
+    body = value[1:]
     escaped = False
-    for ch in value[1:]:
+    for index, ch in enumerate(body):
         if escaped:
             escaped = False
             continue
@@ -134,7 +136,7 @@ def double_quote_closed(value: str) -> bool:
             escaped = True
             continue
         if ch == '"':
-            return True
+            return index == len(body) - 1
     return False
 
 
@@ -148,7 +150,7 @@ def single_quote_closed(value: str) -> bool:
             if i + 1 < len(body) and body[i + 1] == "'":
                 i += 2
                 continue
-            return True
+            return i == len(body) - 1
         i += 1
     return False
 
@@ -169,20 +171,23 @@ def parse_frontmatter(text: str):
     i = 0
     while i < len(block):
         line = block[i]
+        line_no = i + 2
         if line.strip() == "" or line.lstrip().startswith("#"):
             i += 1
             continue
         match = re.match(r"^([A-Za-z0-9_-]+):(?:\s*(.*))?$", line)
         if not match:
-            return None, f"unparseable frontmatter line {i + 2}"
+            return None, f"unparseable frontmatter line {line_no}"
         key = match.group(1)
+        if key in data:
+            return None, f"duplicate frontmatter key {key!r} on line {line_no}"
         rest = (match.group(2) or "").strip()
         i += 1
         if rest.startswith(">") or rest.startswith("|"):
             style = rest[0]
             chomp = rest[1:].strip()
             if chomp not in ("", "-", "+"):
-                return None, f"unsupported block scalar indicator on line {i + 1}"
+                return None, f"unsupported block scalar indicator on line {line_no}"
             block_lines = []
             while i < len(block):
                 candidate = block[i]
@@ -230,19 +235,24 @@ def parse_frontmatter(text: str):
             while not double_quote_closed(collected) and i < len(block):
                 collected += " " + block[i].strip()
                 i += 1
+            if not double_quote_closed(collected):
+                return None, f"unclosed double-quoted value for key {key!r} on line {line_no}"
             try:
                 value = json.loads(collected)
-            except Exception:
-                inner = collected[1:-1] if len(collected) >= 2 and collected.endswith('"') else collected[1:]
-                value = inner.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
-            data[key] = str(value).strip()
+            except Exception as exc:
+                return None, f"invalid double-quoted value for key {key!r} on line {line_no}: {exc}"
+            if not isinstance(value, str):
+                return None, f"double-quoted value for key {key!r} must be a string on line {line_no}"
+            data[key] = value.strip()
             continue
         if rest.startswith("'"):
             collected = rest
             while not single_quote_closed(collected) and i < len(block):
                 collected += " " + block[i].strip()
                 i += 1
-            inner = collected[1:-1] if len(collected) >= 2 and collected.endswith("'") else collected[1:]
+            if not single_quote_closed(collected):
+                return None, f"unclosed single-quoted value for key {key!r} on line {line_no}"
+            inner = collected[1:-1]
             data[key] = inner.replace("''", "'").strip()
             continue
         collected = rest
@@ -310,6 +320,802 @@ def score_skill(prompt: str, description: str) -> int:
     )
 
 
+def extract_java_float_matrix(text: str, name: str):
+    pattern = re.compile(
+        r"private\s+static\s+final\s+float\s*\[\s*\]\s+"
+        + re.escape(name)
+        + r"\s*=\s*\{(.*?)\};",
+        re.DOTALL,
+    )
+    match = pattern.search(text)
+    if not match:
+        return None, f"missing float[] {name} array"
+    tokens = re.findall(r"-?\d+(?:\.\d+)?[fF]", match.group(1))
+    values = [float(token[:-1]) for token in tokens]
+    if len(values) != 20:
+        return None, f"{name} has {len(values)} floats, expected 20"
+    return values, None
+
+
+def color_matrix_problems(matrix_text: str, rubric_text: str):
+    problems = []
+    weights = (0.299, 0.587, 0.114)
+    if abs(sum(weights) - 1.0) > 1e-9:
+        problems.append("Rec.601 weights do not sum to 1.000")
+    if not re.search(
+        r"L\s*=\s*0\.299\s*\*\s*R\s*\+\s*0\.587\s*\*\s*G\s*\+\s*0\.114\s*\*\s*B",
+        matrix_text,
+    ):
+        problems.append("reference missing Rec.601 formula L = 0.299*R + 0.587*G + 0.114*B")
+    expected = {
+        "TRUE_GRAYSCALE": (1.0, 0.0),
+        "NOIR_HIGH_CONTRAST": (1.5, -76.5),
+        "OLED_DIMMED": (0.75, 0.0),
+        "SOFT_MATTE": (0.8, 20.4),
+    }
+    for name, (gain, offset) in expected.items():
+        values, error = extract_java_float_matrix(matrix_text, name)
+        if error:
+            problems.append(error)
+            continue
+        expected_row = [gain * weight for weight in weights] + [0.0, offset]
+        for row_index in range(3):
+            actual_row = values[row_index * 5:(row_index + 1) * 5]
+            if any(abs(a - b) > 1e-6 for a, b in zip(actual_row, expected_row)):
+                problems.append(
+                    f"{name} row {row_index} is {actual_row}, expected {expected_row}"
+                )
+        expected_alpha = [0.0, 0.0, 0.0, 1.0, 0.0]
+        actual_alpha = values[15:20]
+        if any(abs(a - b) > 1e-6 for a, b in zip(actual_alpha, expected_alpha)):
+            problems.append(f"{name} alpha row is {actual_alpha}, expected {expected_alpha}")
+        if abs(values[4] - offset) > 1e-6:
+            problems.append(f"{name} offset is {values[4]}, expected {offset}")
+    if "0..255" not in matrix_text or "normalized" not in matrix_text.lower():
+        problems.append(
+            "color-matrix reference must distinguish normalized formulas from 0..255 matrix units"
+        )
+    if "-76.5" not in rubric_text or "20.4" not in rubric_text:
+        problems.append("review rubric must use matrix-unit offsets -76.5 and 20.4")
+    if re.search(r"offset\s+-?0?\.30\b", rubric_text) or re.search(
+        r"offset\s+0?\.08\b", rubric_text
+    ):
+        problems.append("review rubric still lists normalized-unit offsets")
+    return problems
+
+
+def run_validator_self_tests(report: Report) -> None:
+    report.category("Validator self-tests")
+
+    def expect_rejected(label: str, text: str, fragment: str) -> None:
+        data, error = parse_frontmatter(text)
+        if data is None and error and fragment in error.lower():
+            report.ok(label, error)
+        else:
+            report.fail(
+                label,
+                f"expected rejection containing {fragment!r}, got data={data!r} error={error!r}",
+            )
+
+    def expect_description(label: str, text: str, expected: str) -> None:
+        data, error = parse_frontmatter(text)
+        if data is not None and error is None and data.get("description") == expected:
+            report.ok(label, repr(expected))
+        else:
+            report.fail(
+                label,
+                f"expected description {expected!r}, got data={data!r} error={error!r}",
+            )
+
+    expect_rejected(
+        "self-test unclosed double quote rejected",
+        '---\nname: demo\ndescription: "unterminated\n---\nbody\n',
+        "unclosed double",
+    )
+    expect_rejected(
+        "self-test unclosed single quote rejected",
+        "---\nname: demo\ndescription: 'unterminated\n---\nbody\n",
+        "unclosed single",
+    )
+    expect_rejected(
+        "self-test duplicate key rejected",
+        '---\nname: demo\ndescription: "first"\ndescription: "second"\n---\nbody\n',
+        "duplicate",
+    )
+    expect_rejected(
+        "self-test invalid double-quoted escape rejected",
+        '---\nname: demo\ndescription: "bad \\q escape"\n---\nbody\n',
+        "invalid double",
+    )
+    expect_description(
+        "self-test folded description accepted",
+        "---\nname: demo\ndescription: >\n  folded line one\n  folded line two\n---\nbody\n",
+        "folded line one folded line two",
+    )
+    expect_description(
+        "self-test plain description accepted",
+        "---\nname: demo\ndescription: Plain description text\n---\nbody\n",
+        "Plain description text",
+    )
+    expect_description(
+        "self-test double-quoted description accepted",
+        '---\nname: demo\ndescription: "Quoted description"\n---\nbody\n',
+        "Quoted description",
+    )
+
+
+def run_color_matrix_contract(report: Report) -> None:
+    report.category("ColorMatrix contract")
+    matrix_path = SKILLS_DIR / "android-bitmap-wallpaper" / "references" / "color-matrix-math.md"
+    rubric_path = SKILLS_DIR / "adversarial-android-review" / "references" / "review-rubric.md"
+    try:
+        matrix_text = read_text(matrix_path)
+    except OSError as exc:
+        report.fail("color matrix reference readable", str(exc))
+        return
+    try:
+        rubric_text = read_text(rubric_path)
+    except OSError as exc:
+        report.fail("review rubric readable", str(exc))
+        return
+    problems = color_matrix_problems(matrix_text, rubric_text)
+    if problems:
+        for problem in problems:
+            report.fail("color matrix contract", problem)
+    else:
+        report.ok(
+            "color matrix contract",
+            "4x5 arrays, Rec.601 weights, alpha rows, and 0..255 offsets verified",
+        )
+    bad_matrix = matrix_text.replace("-76.5f", "-0.30f").replace("20.4f", "0.08f")
+    if bad_matrix == matrix_text:
+        report.fail(
+            "color matrix negative proof",
+            "could not construct normalized-unit offset fixture from reference",
+        )
+    else:
+        bad_problems = color_matrix_problems(bad_matrix, rubric_text)
+        if bad_problems:
+            report.ok(
+                "color matrix negative proof",
+                "normalized-unit NOIR/SOFT offsets rejected",
+            )
+        else:
+            report.fail(
+                "color matrix negative proof",
+                "normalized-unit NOIR/SOFT offsets were not rejected",
+            )
+
+
+EMULATOR_CLI_EXPECTED = {
+    "app_launcher.py": [
+        "--launch",
+        "--activity",
+        "--terminate",
+        "--install",
+        "--uninstall",
+        "--list",
+        "--state",
+        "--serial",
+    ],
+    "build_and_test.py": ["--task", "--test", "--clean", "--verbose"],
+    "log_monitor.py": ["--package", "--tag", "--priority", "--grep", "--clear"],
+    "screen_mapper.py": ["--verbose", "--json", "--serial"],
+    "navigator.py": [
+        "--find-text",
+        "--find-id",
+        "--find-class",
+        "--index",
+        "--tap",
+        "--enter-text",
+        "--tap-at",
+    ],
+    "gesture.py": ["--swipe", "--scroll", "--duration"],
+    "keyboard.py": ["--key", "--text"],
+    "emulator_manage.py": ["--list", "--boot", "--shutdown"],
+}
+
+EMULATOR_CLI_REMOVED = {
+    "app_launcher.py": ["--json"],
+    "build_and_test.py": ["--json"],
+    "log_monitor.py": ["--duration", "--json"],
+    "navigator.py": ["--find-type", "--json"],
+    "gesture.py": ["--json"],
+    "keyboard.py": ["--json"],
+    "emulator_manage.py": ["--json"],
+}
+
+
+def script_env() -> dict:
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def run_emulator_cli_contract(report: Report, help_outputs: dict) -> None:
+    report.category("Emulator CLI contract")
+    for name, expected_flags in EMULATOR_CLI_EXPECTED.items():
+        script = SKILLS_DIR / "android-emulator-skill" / "scripts" / name
+        help_text = help_outputs.get(name)
+        if help_text is None:
+            report.fail(
+                f"cli options {name}",
+                "--help output unavailable (script import or CLI failed)",
+            )
+            continue
+        missing = [flag for flag in expected_flags if flag not in help_text]
+        if missing:
+            report.fail(
+                f"cli options {name}",
+                "missing from --help: " + ", ".join(missing),
+            )
+        else:
+            report.ok(
+                f"cli options {name}",
+                f"documented options present: {', '.join(expected_flags)}",
+            )
+    for name, removed_flags in EMULATOR_CLI_REMOVED.items():
+        script = SKILLS_DIR / "android-emulator-skill" / "scripts" / name
+        help_text = help_outputs.get(name, "")
+        for flag in removed_flags:
+            if flag in help_text:
+                report.fail(
+                    f"cli dead flag removed {name} {flag}",
+                    "flag still appears in --help",
+                )
+                continue
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(script), flag],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    env=script_env(),
+                    cwd=str(script.parent),
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                report.fail(f"cli dead flag removed {name} {flag}", "invocation timed out")
+                continue
+            if proc.returncode != 0:
+                report.ok(
+                    f"cli dead flag removed {name} {flag}",
+                    f"rejected with exit {proc.returncode}",
+                )
+            else:
+                report.fail(
+                    f"cli dead flag removed {name} {flag}",
+                    "unsupported flag was accepted",
+                )
+    try:
+        emulator_skill_text = read_text(
+            SKILLS_DIR / "android-emulator-skill" / "SKILL.md"
+        )
+    except OSError as exc:
+        report.fail("emulator SKILL table readable", str(exc))
+        return
+    if "--find-type" in emulator_skill_text:
+        report.fail("emulator SKILL table truthful", "contains unsupported --find-type")
+    else:
+        report.ok("emulator SKILL table truthful", "no unsupported --find-type")
+    documented_rows = 0
+    for line in emulator_skill_text.splitlines():
+        match = re.match(r"\|\s*`scripts/([A-Za-z0-9_]+\.py)`\s*\|", line)
+        if not match:
+            continue
+        documented_rows += 1
+        name = match.group(1)
+        flags = sorted(set(re.findall(r"`(--[a-z0-9-]+)`", line)))
+        help_text = help_outputs.get(name, "")
+        unsupported = [flag for flag in flags if flag not in help_text]
+        if unsupported:
+            report.fail(
+                f"emulator SKILL table flags {name}",
+                "documented but unsupported: " + ", ".join(unsupported),
+            )
+        else:
+            report.ok(
+                f"emulator SKILL table flags {name}",
+                f"documented flags supported: {', '.join(flags) or 'none'}",
+            )
+    if documented_rows == 0:
+        report.fail("emulator SKILL table rows", "no documented script rows found")
+
+
+def run_python_harness(code: str, timeout: int = 30):
+    return subprocess.run(
+        [sys.executable, "-B", "-"],
+        input=code,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=script_env(),
+        cwd=str(SKILLS_DIR),
+        check=False,
+    )
+
+
+def run_script_runtime_regressions(report: Report) -> None:
+    report.category("Script runtime regressions")
+    script_dir_json = json.dumps(str(SKILLS_DIR / "android-emulator-skill" / "scripts"))
+
+    gesture_harness = f"""
+import importlib.util, pathlib, sys, types
+script_dir = pathlib.Path({script_dir_json})
+calls = []
+class Completed:
+    stdout = ""
+    returncode = 0
+common = types.ModuleType("common")
+common.resolve_serial = lambda serial=None: "emu-test"
+def fake_run(cmd, serial=None, check=True):
+    calls.append(list(cmd))
+    return Completed()
+common.run_adb_command = fake_run
+common.get_screen_size = lambda serial: (1080, 1920)
+sys.modules["common"] = common
+spec = importlib.util.spec_from_file_location("gesture_mod", script_dir / "gesture.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.perform_swipe("emu-test", "up", 300)
+up = ["shell", "input", "swipe", "540", "1728", "540", "192", "300"]
+assert up in calls, calls
+sys.argv = ["gesture.py", "--scroll", "right", "--duration", "500", "--serial", "emu-test"]
+mod.main()
+right = ["shell", "input", "swipe", "108", "960", "972", "960", "500"]
+assert right in calls, calls
+print("GESTURE_OK")
+"""
+    proc = run_python_harness(gesture_harness)
+    if proc.returncode == 0 and "GESTURE_OK" in proc.stdout:
+        report.ok("gesture mocked swipe/scroll", "up swipe and --scroll right executed")
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "gesture mocked swipe/scroll",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
+    navigator_harness = f"""
+import importlib.util, pathlib, sys, types
+script_dir = pathlib.Path({script_dir_json})
+calls = []
+class Completed:
+    stdout = ""
+    returncode = 0
+common = types.ModuleType("common")
+common.resolve_serial = lambda serial=None: "emu-test"
+def fake_run(cmd, serial=None, check=True):
+    calls.append(list(cmd))
+    return Completed()
+common.run_adb_command = fake_run
+sys.modules["common"] = common
+screen_mapper = types.ModuleType("screen_mapper")
+class FakeScreenMapper:
+    def __init__(self, serial=None):
+        self.serial = serial
+    def analyze(self):
+        return {{"all_elements": [{{
+            "class": "android.widget.EditText",
+            "text": "Hex color",
+            "resource-id": "",
+            "content-desc": "",
+            "bounds": {{"center_x": 321, "center_y": 654}},
+        }}]}}
+screen_mapper.ScreenMapper = FakeScreenMapper
+sys.modules["screen_mapper"] = screen_mapper
+spec = importlib.util.spec_from_file_location("navigator_mod", script_dir / "navigator.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+if hasattr(mod, "time"):
+    mod.time.sleep = lambda seconds: None
+sys.argv = ["navigator.py", "--find-text", "Hex", "--tap", "--enter-text", "FFFFFF", "--serial", "emu-test"]
+mod.main()
+tap = ["shell", "input", "tap", "321", "654"]
+text = ["shell", "input", "text", "FFFFFF"]
+assert tap in calls, calls
+assert text in calls, calls
+print("NAVIGATOR_OK")
+"""
+    proc = run_python_harness(navigator_harness)
+    if proc.returncode == 0 and "NAVIGATOR_OK" in proc.stdout:
+        report.ok("navigator mocked tap/enter-text", "tap and text calls executed")
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "navigator mocked tap/enter-text",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
+    log_harness = f"""
+import contextlib, importlib.util, io, pathlib, sys, types
+script_dir = pathlib.Path({script_dir_json})
+common = types.ModuleType("common")
+common.resolve_serial = lambda serial=None: "emu-test"
+common.run_adb_command = lambda cmd, serial=None, check=True: types.SimpleNamespace(stdout="", returncode=0)
+sys.modules["common"] = common
+spec = importlib.util.spec_from_file_location("log_mod", script_dir / "log_monitor.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+class FakePopen:
+    last_cmd = []
+    def __init__(self, cmd, *args, **kwargs):
+        FakePopen.last_cmd = list(cmd)
+        self.stdout = ["KEEP alpha\\n", "DROP beta\\n"]
+        self.returncode = 0
+    def wait(self):
+        return 0
+    def terminate(self):
+        pass
+mod.subprocess.Popen = FakePopen
+sys.argv = ["log_monitor.py", "--grep", "KEEP", "--serial", "emu-test"]
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    mod.main()
+out = buf.getvalue()
+assert "KEEP alpha" in out, out
+assert "DROP beta" not in out, out
+assert "|" not in FakePopen.last_cmd, FakePopen.last_cmd
+assert "grep" not in FakePopen.last_cmd, FakePopen.last_cmd
+print("LOG_OK")
+"""
+    proc = run_python_harness(log_harness)
+    if proc.returncode == 0 and "LOG_OK" in proc.stdout:
+        report.ok("log_monitor python grep", "only matching lines emitted without pipe args")
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "log_monitor python grep",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="monoui-health-test.") as temp_dir:
+            sdk = Path(temp_dir) / "sdk"
+            platform_tools = sdk / "platform-tools"
+            emulator_dir = sdk / "emulator"
+            platform_tools.mkdir(parents=True)
+            emulator_dir.mkdir(parents=True)
+            fake_adb = platform_tools / "adb"
+            fake_adb.write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$*" in\n'
+                '  *"--version"*) echo "Android Debug Bridge version 1.0.41"; exit 0 ;;\n'
+                '  *"devices"*) printf "List of devices attached\\n"; exit 0 ;;\n'
+                "  *) exit 0 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            fake_emulator = emulator_dir / "emulator"
+            fake_emulator.write_text(
+                '#!/usr/bin/env bash\necho "Android emulator version 36.1.0.0"\n',
+                encoding="utf-8",
+            )
+            os.chmod(fake_adb, 0o755)
+            os.chmod(fake_emulator, 0o755)
+            env = script_env()
+            env["ANDROID_HOME"] = str(sdk)
+            env["PATH"] = str(platform_tools) + os.pathsep + env.get("PATH", "")
+            health_script = SKILLS_DIR / "android-emulator-skill" / "scripts" / "emu_health_check.sh"
+            proc = subprocess.run(
+                ["bash", str(health_script)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+                check=False,
+            )
+            combined = proc.stdout + proc.stderr
+            if (
+                "[6/6]" in combined
+                and "Summary" in combined
+                and "No devices connected or emulators booted" in combined
+            ):
+                report.ok(
+                    "emu_health_check zero devices",
+                    "warns and reaches Summary under pipefail",
+                )
+            else:
+                report.fail(
+                    "emu_health_check zero devices",
+                    f"did not reach Summary with zero devices (exit {proc.returncode})",
+                )
+    except Exception as exc:
+        report.fail("emu_health_check zero devices", f"harness error: {exc}")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="monoui-emu-missing.") as temp_dir:
+            env = script_env()
+            env.pop("ANDROID_HOME", None)
+            env["HOME"] = temp_dir
+            empty_bin = Path(temp_dir) / "bin"
+            empty_bin.mkdir()
+            env["PATH"] = str(empty_bin)
+            emulate_script = SKILLS_DIR / "android-emulator-skill" / "scripts" / "emulator_manage.py"
+            proc = subprocess.run(
+                [sys.executable, "-B", str(emulate_script), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env=env,
+                cwd=str(emulate_script.parent),
+                check=False,
+            )
+            combined = proc.stdout + proc.stderr
+            if (
+                proc.returncode != 0
+                and "Traceback" not in combined
+                and "Error:" in combined
+            ):
+                report.ok(
+                    "emulator_manage missing emulator",
+                    "clean error without traceback",
+                )
+            else:
+                report.fail(
+                    "emulator_manage missing emulator",
+                    f"expected clean nonzero error, exit={proc.returncode} output={combined.strip()[:200]!r}",
+                )
+    except Exception as exc:
+        report.fail("emulator_manage missing emulator", f"harness error: {exc}")
+
+    screen_mapper_harness = f"""
+import contextlib, importlib.util, io, json, pathlib, sys, types
+script_dir = pathlib.Path({script_dir_json})
+calls = []
+class Completed:
+    stdout = ""
+    returncode = 0
+common = types.ModuleType("common")
+common.resolve_serial = lambda serial=None: "emu-test"
+def fake_run(cmd, serial=None, check=True):
+    calls.append((list(cmd), check))
+    if cmd and cmd[0] == "pull":
+        target = pathlib.Path(cmd[2])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            '<hierarchy>'
+            '<node class="android.widget.Button" text="Apply Theme" resource-id="" '
+            'content-desc="" package="com.monoui.app" clickable="true" enabled="true" '
+            'focused="false" scrollable="false" bounds="[10,20][210,80]" />'
+            '<node class="android.widget.EditText" text="FFFFFF" resource-id="" '
+            'content-desc="" package="com.monoui.app" clickable="true" enabled="true" '
+            'focused="false" scrollable="false" bounds="[10,100][210,160]" />'
+            '</hierarchy>'
+        )
+    return Completed()
+common.run_adb_command = fake_run
+sys.modules["common"] = common
+spec = importlib.util.spec_from_file_location("screen_mapper_mod", script_dir / "screen_mapper.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mapper = mod.ScreenMapper("emu-test")
+assert mapper.temp_file.startswith("/tmp/monoui-qa/"), mapper.temp_file
+analysis = mapper.analyze()
+assert "error" not in analysis, analysis
+assert "Apply Theme" in analysis["buttons"], analysis["buttons"]
+assert len(analysis["text_fields"]) == 1, analysis["text_fields"]
+dump_calls = [cmd for cmd, _ in calls if cmd[:3] == ["shell", "uiautomator", "dump"]]
+assert dump_calls and dump_calls[0][3] == "/sdcard/window_dump.xml", calls
+rm_calls = [(cmd, check) for cmd, check in calls if cmd[:2] == ["shell", "rm"]]
+assert rm_calls and rm_calls[0][0][3] == "/sdcard/window_dump.xml", calls
+assert rm_calls[0][1] is False, rm_calls
+sys.argv = ["screen_mapper.py", "--verbose", "--serial", "emu-test"]
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    mod.main()
+verbose = buf.getvalue()
+assert "All elements:" in verbose, verbose
+assert "Apply Theme" in verbose, verbose
+assert "center=(110,50)" in verbose, verbose
+sys.argv = ["screen_mapper.py", "--json", "--serial", "emu-test"]
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    mod.main()
+parsed = json.loads(buf.getvalue())
+assert "Apply Theme" in parsed["buttons"], parsed
+print("SCREEN_MAPPER_OK")
+"""
+    proc = run_python_harness(screen_mapper_harness)
+    if proc.returncode == 0 and "SCREEN_MAPPER_OK" in proc.stdout:
+        report.ok(
+            "screen_mapper QA temp path, cleanup, verbose, json",
+            "/tmp/monoui-qa dump, device cleanup, and verbose/json outputs verified",
+        )
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "screen_mapper QA temp path, cleanup, verbose, json",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
+
+def run_guardrail_regressions(report: Report) -> None:
+    report.category("Guardrail script regressions")
+    audit_script = (
+        SKILLS_DIR / "shizuku-ipc-hardening" / "scripts" / "audit_shizuku_ipc.sh"
+    )
+    live_manifest = ROOT / "app" / "src" / "main" / "AndroidManifest.xml"
+    try:
+        proc = subprocess.run(
+            ["bash", str(audit_script)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=script_env(),
+            cwd=str(ROOT),
+            check=False,
+        )
+    except Exception as exc:
+        report.fail("audit_shizuku_ipc live pass", f"harness error: {exc}")
+    else:
+        if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+            report.ok("audit_shizuku_ipc live pass", "RESULT: PASS")
+        else:
+            detail = (proc.stderr or proc.stdout).strip().splitlines()
+            report.fail(
+                "audit_shizuku_ipc live pass",
+                f"exit {proc.returncode}: {detail[-1] if detail else 'no output'}",
+            )
+    try:
+        with tempfile.TemporaryDirectory(prefix="monoui-audit-test.") as temp_dir:
+            src = Path(temp_dir) / "bad src"
+            src.mkdir()
+            (src / "Bad.java").write_text(
+                'class Bad { void f() { Runtime.getRuntime().exec("sh -c id"); } }\n',
+                encoding="utf-8",
+            )
+            (src / "Spaced.java").write_text(
+                'class Spaced { void f() { Runtime.getRuntime().exec ("sh -c id"); } }\n',
+                encoding="utf-8",
+            )
+            (src / "Multi.java").write_text(
+                'class Multi {\n  void f() {\n    Runtime.getRuntime()\n      .exec("sh -c id");\n  }\n}\n',
+                encoding="utf-8",
+            )
+            (src / "RawExec.java").write_text(
+                'class RawExec { void f() { Runtime.exec("sh -c id"); } }\n',
+                encoding="utf-8",
+            )
+            (src / "LiteralShell.java").write_text(
+                'class LiteralShell { void f() { String a = "sh"; String b = "-c"; } }\n',
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(audit_script),
+                    "--src",
+                    str(src),
+                    "--manifest",
+                    str(live_manifest),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=script_env(),
+                check=False,
+            )
+            required = [
+                "Bad.java:1",
+                "Spaced.java:1",
+                "Multi.java:3",
+                "RawExec.java:1",
+                "LiteralShell.java:1",
+            ]
+            missing = [item for item in required if item not in proc.stdout]
+            if (
+                proc.returncode != 0
+                and not missing
+                and "RESULT: FAIL" in proc.stdout
+                and 'literal "sh"' in proc.stdout
+                and 'literal "-c"' in proc.stdout
+            ):
+                report.ok(
+                    "audit_shizuku_ipc negative fixtures",
+                    "spaced, multiline, Runtime.exec, literal sh/-c, spaces in path all fail nonzero",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc negative fixtures",
+                    f"exit {proc.returncode}, missing={missing}",
+                )
+
+            clean_src = Path(temp_dir) / "clean"
+            clean_src.mkdir()
+            bad_manifest = Path(temp_dir) / "bad-manifest.xml"
+            bad_manifest.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                'package="com.monoui.app">\n'
+                '    <uses-permission android:name="android.permission.INTERNET" />\n'
+                '    <application android:allowBackup="false" android:label="Bad" />\n'
+                "</manifest>\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(audit_script),
+                    "--src",
+                    str(clean_src),
+                    "--manifest",
+                    str(bad_manifest),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=script_env(),
+                check=False,
+            )
+            if (
+                proc.returncode != 0
+                and "FORBIDDEN MANIFEST" in proc.stdout
+                and "forbidden permission android.permission.INTERNET" in proc.stdout
+                and "RESULT: FAIL" in proc.stdout
+            ):
+                report.ok(
+                    "audit_shizuku_ipc forbidden manifest",
+                    "INTERNET permission fails nonzero",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc forbidden manifest",
+                    f"exit {proc.returncode}, output={proc.stdout.strip()[:200]!r}",
+                )
+    except Exception as exc:
+        report.fail("audit_shizuku_ipc negative fixtures", f"harness error: {exc}")
+
+
+def run_python_script_health(report: Report) -> dict:
+    report.category("Python script health")
+    py_files = sorted(SKILLS_DIR.rglob("*.py"))
+    if not py_files:
+        report.fail("python scripts discovered", "none found")
+    help_outputs = {}
+    for py_file in py_files:
+        rel = py_file.relative_to(ROOT)
+        try:
+            source = read_text(py_file)
+        except Exception as exc:
+            report.fail(f"python compile {rel}", f"read error: {exc}")
+            continue
+        try:
+            compile(source, str(py_file), "exec")
+            report.ok(f"python compile {rel}", "syntax OK")
+        except SyntaxError as exc:
+            report.fail(
+                f"python compile {rel}",
+                f"SyntaxError line {exc.lineno}: {exc.msg}",
+            )
+            continue
+        if not re.search(r"\bargparse\b", source):
+            continue
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-B", str(py_file), "--help"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env=script_env(),
+                cwd=str(py_file.parent),
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            report.fail(f"python cli {rel}", "--help timed out")
+            continue
+        if proc.returncode == 0 and proc.stdout.strip():
+            report.ok(f"python cli {rel}", "--help exit 0")
+            help_outputs[py_file.name] = proc.stdout
+        else:
+            detail = (proc.stderr or proc.stdout).strip().splitlines()
+            report.fail(
+                f"python cli {rel}",
+                f"--help exit {proc.returncode}: {detail[-1] if detail else 'no output'}",
+            )
+    return help_outputs
+
+
 def main() -> int:
     report = Report()
 
@@ -356,6 +1162,12 @@ def main() -> int:
         report.fail("required custom MonoUI skills present", "missing: " + ", ".join(missing_custom))
     else:
         report.ok("required custom MonoUI skills present", ", ".join(CUSTOM_SKILLS))
+
+    # ------------------------------------------------------------------
+    # Validator self-tests and ColorMatrix contract
+    # ------------------------------------------------------------------
+    run_validator_self_tests(report)
+    run_color_matrix_contract(report)
 
     # ------------------------------------------------------------------
     # Frontmatter
@@ -541,6 +1353,14 @@ def main() -> int:
                 f"script {rel}",
                 "shebang, strict mode, executable, bash -n",
             )
+
+    # ------------------------------------------------------------------
+    # Python script health, emulator CLI contract, runtime regressions
+    # ------------------------------------------------------------------
+    help_outputs = run_python_script_health(report)
+    run_emulator_cli_contract(report, help_outputs)
+    run_script_runtime_regressions(report)
+    run_guardrail_regressions(report)
 
     # ------------------------------------------------------------------
     # Symlink integrity

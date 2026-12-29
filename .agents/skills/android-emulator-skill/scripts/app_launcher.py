@@ -102,7 +102,6 @@ def main():
     
     # Options
     parser.add_argument("--serial", "-s", help="Device serial (optional)")
-    parser.add_argument("--json", action="store_true", help="Output JSON summary")
 
     args = parser.parse_args()
 

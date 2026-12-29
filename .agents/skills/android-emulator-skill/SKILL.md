@@ -34,35 +34,38 @@ python3 scripts/screen_mapper.py
 python3 scripts/navigator.py --find-text "Grant via Shizuku" --tap
 
 # 5. Type into an EditText.
-python3 scripts/navigator.py --find-type EditText --enter-text "FFFFFF"
+python3 scripts/navigator.py --find-class EditText --enter-text "FFFFFF"
 ```
 
-All scripts accept `--help` for options; most accept `--json` for machine-readable
-output. Shared ADB helpers live in `scripts/common.py`.
+All scripts accept `--help` for options; `screen_mapper.py` supports `--json`
+for machine-readable output. Shared ADB helpers live in `scripts/common.py`.
 
 ## Production scripts
 
 | Script | Purpose | Key options |
 |---|---|---|
 | `scripts/emu_health_check.sh` | Check env, ADB, emulator, JDK, Python, devices | `--help` |
-| `scripts/build_and_test.py` | Gradle wrapper for assemble/install/check tasks | `--task`, `--clean`, `--json` |
-| `scripts/log_monitor.py` | Filtered `adb logcat` monitoring with dedupe | `--package`, `--tag`, `--priority`, `--duration`, `--json` |
+| `scripts/build_and_test.py` | Gradle wrapper for build and test tasks | `--task`, `--test`, `--clean`, `--verbose` |
+| `scripts/log_monitor.py` | Filtered `adb logcat` monitoring (Python-side `--grep`) | `--package`, `--tag`, `--priority`, `--grep`, `--clear` |
 | `scripts/screen_mapper.py` | Dump UI hierarchy and list interactive nodes | `--verbose`, `--json` |
-| `scripts/navigator.py` | Find and act by text, id, class, or type | `--find-text`, `--find-id`, `--tap`, `--enter-text`, `--json` |
-| `scripts/gesture.py` | Swipes, scrolls, directions | `--swipe`, `--scroll`, `--duration`, `--json` |
-| `scripts/keyboard.py` | Key events and text input | `--key`, `--text`, `--json` |
-| `scripts/app_launcher.py` | Launch, terminate, install, uninstall, list | `--launch`, `--terminate`, `--install`, `--uninstall`, `--list`, `--json` |
-| `scripts/emulator_manage.py` | List, boot, shutdown AVDs | `--list`, `--boot`, `--shutdown`, `--json` |
+| `scripts/navigator.py` | Find and act by text, id, or class | `--find-text`, `--find-id`, `--find-class`, `--index`, `--tap`, `--enter-text`, `--tap-at` |
+| `scripts/gesture.py` | Swipes, scrolls, directions | `--swipe`, `--scroll`, `--duration` |
+| `scripts/keyboard.py` | Key events and text input | `--key`, `--text` |
+| `scripts/app_launcher.py` | Launch, terminate, install, uninstall, list | `--launch`, `--activity`, `--terminate`, `--install`, `--uninstall`, `--list`, `--state` |
+| `scripts/emulator_manage.py` | List, boot, shutdown AVDs | `--list`, `--boot`, `--shutdown` |
 
 ## Expected workflow
 
 1. Run `emu_health_check.sh` and confirm the JDK is 17+ for MonoUI Gradle builds.
 2. Start or boot the target API 36 AVD; wait for `adb get-state` = `device`.
-3. Build once with `./gradlew testDebugUnitTest lintRelease assembleRelease` and
-   confirm the release APK exists under `app/build/outputs/apk/release/`.
+3. Build once with JDK 17 on `JAVA_HOME`/`PATH` (see
+   `references/emulator-qa-workflow.md` section 1), run
+   `./gradlew testDebugUnitTest lintRelease assembleRelease`, and confirm the
+   release APK exists under `app/build/outputs/apk/release/`.
 4. Install/launch `com.monoui.app` via `app_launcher.py` or
    `scripts/verify_device.sh` when running the full checklist.
-5. Use `screen_mapper.py --json` then `navigator.py --tap`/`keyboard.py` for UI steps.
+5. Use `screen_mapper.py --json` then `navigator.py` (`--find-*` plus
+   `--tap`/`--enter-text`) and `keyboard.py` for UI steps.
 6. On failure, capture `log_monitor.py` output plus `adb logcat -d -b crash` to
    `/tmp/monoui-qa`, then reset emulator state.
 
@@ -70,7 +73,8 @@ output. Shared ADB helpers live in `scripts/common.py`.
 
 - **Auto-device detection**: omit serial when one device is attached; pass
   `--serial SERIAL` when several are attached.
-- **Output formats**: concise human output by default; `--json` for scripts.
+- **Output formats**: concise human output by default; `screen_mapper.py --json`
+  emits machine-readable JSON.
 - **Semantic navigation**: prefer text/resource-id/content-desc over coordinates.
 - **State cleanup**: uninstall/reinstall or `pm clear com.monoui.app` only in
   deliberate clean-room runs; `pm clear` removes MonoUI's `monoui_prefs` backup.

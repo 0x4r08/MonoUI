@@ -27,12 +27,18 @@ Wear, TV, and Car skills were excluded.
 - **Link cleanup:** upstream cross-links to non-vendored sibling skills were
   removed or pointed to the skills actually vendored here, so no dead relative
   paths remain.
-- **android-emulator-skill cleanup:** stripped `.git`, omitted the Windows-only
-  `emu_health_check.ps1` helper, changed `emu_health_check.sh` to
-  `set -euo pipefail` with safe `${ANDROID_HOME:-}` expansion and
-  `CHECKS_PASSED=$((...))` increments, normalized three upstream unfinished-marker
-  `--json` help strings to `Output JSON summary`, and removed the angle-bracket
-  serial placeholder from `SKILL.md`.
+- **android-emulator-skill cleanup and fixes:** stripped `.git`, omitted the
+  Windows-only `emu_health_check.ps1` helper, normalized `emu_health_check.sh`
+  to `set -euo pipefail` with `${ANDROID_HOME:-}` guards, pipefail-safe
+  zero-device counting, and macOS plus Linux SDK probing. Removed the
+  angle-bracket serial placeholder and corrected vendored script defects:
+  `gesture.py` import, missing `time` import in `navigator.py`, Python-side
+  `--grep` filtering in `log_monitor.py`, `screen_mapper.py` `/tmp/monoui-qa`
+  output plus device dump cleanup and verbose output, and clean missing-emulator
+  errors in `emulator_manage.py`. Removed nonfunctional upstream `--json` flags
+  and documentation from `app_launcher.py`, `build_and_test.py`, and
+  `emulator_manage.py`, plus other unsupported flag claims. Upstream license
+  retained.
 - **No fallback needed:** all three upstream repositories were reachable and
   contained valid `SKILL.md` files, so the offline `android-adb-emulator-qa`
   fallback was not required.

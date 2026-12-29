@@ -27,7 +27,7 @@ MonoUI (`com.monoui.app`) ships pure Java 17 against the Android Framework SDK. 
 - Custom cards and chips: `UiFactory.surfaceCard`, `UiFactory.roundedFill`, `UiFactory.roundedStroke`, `UiFactory.chip`, `UiFactory.styleChip`.
 - Buttons and ripples: `UiFactory.primaryButton`, `UiFactory.secondaryButton` over platform `Button`, `GradientDrawable`, `ColorStateList`, `RippleDrawable`.
 - Switches and sliders: `UiFactory.tintSwitch`, `UiFactory.tintSeekBar` over platform `Switch` and `SeekBar`.
-- Settings JSON: `ThemeJsonMerger.merge`, `restoreBackup`, `stripColorKeys`, `extractPalette`, `extractStyle` preserve unknown keys and write `color_source` equal to `preset`.
+- Settings JSON: `ThemeJsonMerger.merge` writes the three managed color keys including `color_source = "preset"` and preserves unknown keys. `restoreBackup` preserves backup values verbatim and bumps only the timestamp; `stripColorKeys` removes the three color keys (including `color_source`) and bumps the timestamp while preserving unknown keys; `extractPalette` and `extractStyle` are read-only extractors.
 - Preview color: `ColorMath` computes luminance gray, Spritz blending, and direct RGB using pure Java; preview draws through `PreviewCard.ContrastIconView` on `Canvas`.
 - Date/time or concurrency needs: `ExecutorService`, `Handler`, and Java 17 standard library, not coroutines or RxJava.
 
@@ -35,6 +35,6 @@ MonoUI (`com.monoui.app`) ships pure Java 17 against the Android Framework SDK. 
 
 1. When a request names Material3, Compose, XML layout, AppCompat, Glide, Coil, Gson, ExifInterface, or any new dependency, reject it in the first response and offer the replacement above.
 2. Confirm `app/build.gradle.kts` still has only the two Shizuku runtime dependencies, compileOnly annotation 1.3.0, and the two test dependencies.
-3. Confirm no `res/layout` directory exists in source (outside `.git` and build outputs).
+3. Confirm no `res/layout*` directory exists in source (outside `.git` and build outputs).
 4. Run `.agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh` from the repo root; require exit 0 and final lines `forbidden_deps=0` and `RESULT: PASS`.
 5. Keep planned v1.2.0 classes and features labeled as planned; live v1.1.0 does not contain a wallpaper decoder, photo picker, `ApiCapabilities`, or `OemProfile`.

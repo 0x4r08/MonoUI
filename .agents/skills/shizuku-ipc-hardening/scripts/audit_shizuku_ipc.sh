@@ -6,7 +6,6 @@ ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
 
 SRC_DIR="${ROOT_DIR}/app/src/main/java"
 MANIFEST="${ROOT_DIR}/app/src/main/AndroidManifest.xml"
-JAVA_PATTERN='Runtime\.getRuntime\(\)\.exec\(|"sh"[[:space:]]*,[[:space:]]*"-c"|/system/bin/sh|new[[:space:]]+ProcessBuilder[[:space:]]*\([[:space:]]*"sh"'
 
 usage() {
     cat <<'USAGE'
@@ -85,18 +84,82 @@ if [[ ! -f "$MANIFEST" ]]; then
     exit 1
 fi
 
+java_issues="${TMP_DIR}/java_issues.txt"
+set +e
+python3 - "$SRC_DIR" > "$java_issues" <<'PY'
+import os
+import re
+import sys
+
+root = sys.argv[1]
+patterns = [
+    (
+        "Runtime.getRuntime().exec(...) is forbidden; use allowlisted ProcessBuilder(String[])",
+        re.compile(r"\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec\s*\("),
+    ),
+    (
+        "Runtime.exec(...) is forbidden; use allowlisted ProcessBuilder(String[])",
+        re.compile(r"\bRuntime\s*\.\s*exec\s*\("),
+    ),
+    (
+        "\"sh -c ...\" shell invocation string is forbidden",
+        re.compile(r"\"[^\"\n]*\bsh\s+-c\b[^\"\n]*\""),
+    ),
+    (
+        "ProcessBuilder(\"sh\", \"-c\") shell invocation is forbidden",
+        re.compile(r"\"sh\"\s*,\s*\"-c\""),
+    ),
+    (
+        "new ProcessBuilder(\"sh\", ...) is forbidden",
+        re.compile(r"new\s+ProcessBuilder\s*\(\s*\"sh\""),
+    ),
+    (
+        "/system/bin/sh is forbidden",
+        re.compile(r"/system/bin/sh"),
+    ),
+    (
+        "literal \"sh\" shell token is forbidden",
+        re.compile(r"\"sh\""),
+    ),
+    (
+        "literal \"-c\" shell flag is forbidden",
+        re.compile(r"\"-c\""),
+    ),
+]
+
+java_files = []
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames.sort()
+    for filename in sorted(filenames):
+        if filename.endswith(".java"):
+            java_files.append(os.path.join(dirpath, filename))
+
+for path in java_files:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            content = handle.read()
+    except OSError as exc:
+        print("%s\t0\tread error: %s" % (path, exc))
+        continue
+    for message, pattern in patterns:
+        for match in pattern.finditer(content):
+            line_no = content.count("\n", 0, match.start()) + 1
+            print("%s\t%d\t%s" % (path, line_no, message))
+PY
+java_scan_rc=$?
+set -e
+
 java_violations=0
-while IFS= read -r -d '' java_file; do
-    matches="$(grep -nE -- "$JAVA_PATTERN" "$java_file" || true)"
-    if [[ -n "$matches" ]]; then
-        while IFS= read -r match_line; do
-            if [[ -n "$match_line" ]]; then
-                java_violations=$((java_violations + 1))
-                printf 'FORBIDDEN JAVA: %s:%s\n' "$java_file" "$match_line"
-            fi
-        done <<< "$matches"
+if (( java_scan_rc != 0 )); then
+    printf 'ERROR: Java audit scan failed (exit %s)\n' "$java_scan_rc" >&2
+    java_violations=1
+fi
+while IFS=$'\t' read -r java_path java_line java_message; do
+    if [[ -n "${java_path:-}" ]]; then
+        java_violations=$((java_violations + 1))
+        printf 'FORBIDDEN JAVA: %s:%s: %s\n' "$java_path" "$java_line" "$java_message"
     fi
-done < <(find "$SRC_DIR" -type f -name '*.java' -print0)
+done < "$java_issues"
 
 manifest_issues="${TMP_DIR}/manifest_issues.txt"
 manifest_error="${TMP_DIR}/manifest_error.txt"

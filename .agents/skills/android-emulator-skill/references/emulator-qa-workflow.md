@@ -70,9 +70,11 @@ rather than `resource-id`. Prefer visible text such as `Grant via Shizuku`,
 
 ## 5. Foldable and tablet layout checks
 
-MonoUI must present a centered column capped at 600dp wide on tablets/foldables
-(>= 600dp width) and remain usable on phones. Compute width in dp as
-`pixels / (density / 160)`.
+Planned v1.2.0 MonoUI must present a centered column capped at 600dp wide on
+tablets/foldables (>= 600dp width) and remain usable on phones. Live v1.1.0
+does not implement that 600dp centered column; on live, use the wide profile
+only to verify Activity recreation and state preservation, not centering.
+Compute width in dp as `pixels / (density / 160)`.
 
 ```bash
 SERIAL=emulator-5554
@@ -83,7 +85,7 @@ cleanup() {
 trap cleanup EXIT
 
 adb -s "$SERIAL" shell wm size 1280x1600
-adb -s "$SERIAL" shell wm density 320        # 640x800dp => tablet branch
+adb -s "$SERIAL" shell wm density 320        # 640x800dp => planned v1.2.0 tablet profile; live checks recreation only
 adb -s "$SERIAL" shell am force-stop com.monoui.app
 adb -s "$SERIAL" shell am start -W -n com.monoui.app/.MainActivity
 adb -s "$SERIAL" shell uiautomator dump /sdcard/monoui-window.xml
@@ -95,6 +97,8 @@ adb -s "$SERIAL" shell wm density reset
 Configuration changes from `wm size`/`wm density` recreate `MainActivity`; verify
 the editor hex/style survive recreation through
 `onSaveInstanceState`/`onRestoreInstanceState` and the preview does not reset.
+Do not fail live v1.1.0 for lacking the planned 600dp centered column; assert
+centering only once v1.2.0 UI code exists.
 
 For a phone-profile check use `wm size 1080x2400` and `wm density 420`
 (about 411x914dp), then reset both.
@@ -129,5 +133,6 @@ sequence and backs up the Motorola theme setting before install.
   `${ANDROID_HOME:-}` guards so unset variables do not abort checks.
 - The upstream Windows-only `.ps1` helper was omitted; Linux/macOS bash is the
   supported host path for this repo.
-- Three Python `--json` help strings that carried an upstream unfinished marker
-  were normalized to "Output JSON summary".
+- Dead upstream `--json` flags on `app_launcher.py`, `build_and_test.py`, and
+  `emulator_manage.py` were removed because they never emitted JSON; only
+  `screen_mapper.py` advertises `--json` and emits real JSON.

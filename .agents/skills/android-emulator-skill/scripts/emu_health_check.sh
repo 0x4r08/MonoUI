@@ -83,12 +83,16 @@ echo -e "${BLUE}[1/6]${NC} Checking ANDROID_HOME..."
 if [ -n "${ANDROID_HOME:-}" ]; then
     check_passed "ANDROID_HOME is set to ${ANDROID_HOME:-}"
 else
-    # Try to guess standard locations
-    if [ -d "$HOME/Library/Android/sdk" ]; then
-        export ANDROID_HOME="$HOME/Library/Android/sdk"
-        check_warning "ANDROID_HOME not set, but found valid SDK at $ANDROID_HOME"
-        echo "       Exporting for this session."
-    else
+    # Try to guess standard macOS and Linux SDK locations
+    for sdk_candidate in "${HOME:-}/Library/Android/sdk" "${HOME:-}/Android/Sdk"; do
+        if [ -d "$sdk_candidate" ]; then
+            export ANDROID_HOME="$sdk_candidate"
+            check_warning "ANDROID_HOME not set, but found valid SDK at $ANDROID_HOME"
+            echo "       Exporting for this session."
+            break
+        fi
+    done
+    if [ -z "${ANDROID_HOME:-}" ]; then
         check_failed "ANDROID_HOME environment variable not set"
         echo "       Please set ANDROID_HOME to your Android SDK location."
     fi
@@ -98,9 +102,9 @@ echo ""
 # Check 2: ADB
 echo -e "${BLUE}[2/6]${NC} Checking ADB (Android Debug Bridge)..."
 if command -v adb &> /dev/null; then
-    ADB_VERSION=$(adb --version | head -n 1)
+    ADB_VERSION=$(adb --version 2>&1 | head -n 1 || true)
     check_passed "ADB is installed ($ADB_VERSION)"
-    echo "       Path: $(which adb)"
+    echo "       Path: $(command -v adb)"
 else
     # Check if inside standard path
     if [ -f "${ANDROID_HOME:-}/platform-tools/adb" ]; then
@@ -117,7 +121,7 @@ echo ""
 # Check 3: Emulator
 echo -e "${BLUE}[3/6]${NC} Checking Android Emulator..."
 if command -v emulator &> /dev/null; then
-    EMULATOR_VERSION=$(emulator -version | head -n 1)
+    EMULATOR_VERSION=$(emulator -version 2>&1 | head -n 1 || true)
     check_passed "Emulator is installed ($EMULATOR_VERSION)"
 else
      if [ -f "${ANDROID_HOME:-}/emulator/emulator" ]; then
@@ -134,7 +138,7 @@ echo ""
 # Check 4: Java
 echo -e "${BLUE}[4/6]${NC} Checking Java..."
 if command -v java &> /dev/null; then
-    JAVA_VERSION=$(java -version 2>&1 | head -n 1)
+    JAVA_VERSION=$(java -version 2>&1 | head -n 1 || true)
     check_passed "Java is installed ($JAVA_VERSION)"
 else
     check_failed "Java not found"
@@ -156,13 +160,14 @@ echo ""
 # Check 6: Connected Devices
 echo -e "${BLUE}[6/6]${NC} Checking connected devices..."
 if command -v adb &> /dev/null; then
-    DEVICE_COUNT=$(adb devices | grep -E "device$" | wc -l | tr -d ' ')
-    
+    DEVICE_LIST=$(adb devices 2>/dev/null || true)
+    DEVICE_COUNT=$(printf '%s\n' "$DEVICE_LIST" | awk 'NR>1 && $2 == "device" {count++} END {print count + 0}')
+
     if [ "$DEVICE_COUNT" -gt 0 ]; then
         check_passed "Found $DEVICE_COUNT connected device(s)"
         echo ""
         echo "       Connected devices:"
-        adb devices | grep -E "device$" | while read -r line; do
+        printf '%s\n' "$DEVICE_LIST" | awk 'NR>1 && $2 == "device" {print}' | while IFS= read -r line; do
             echo "       - $line"
         done
     else

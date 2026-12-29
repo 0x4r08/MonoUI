@@ -6,9 +6,9 @@ Monitor device logs with filtering.
 """
 
 import argparse
+import re
 import sys
 import subprocess
-import signal
 from common import resolve_serial, run_adb_command
 
 def main():
@@ -55,15 +55,36 @@ def main():
         except Exception:
             pass
             
+    pattern = None
     if args.grep:
-        full_cmd.extend(["|", "grep", args.grep])
+        try:
+            pattern = re.compile(args.grep)
+        except re.error as e:
+            print(f"Error: invalid --grep regex: {e}", file=sys.stderr)
+            sys.exit(1)
 
     print(f"Running: {' '.join(full_cmd)}")
+    process = None
     try:
-        # Use subprocess directly to stream
-        process = subprocess.Popen(full_cmd, stdout=sys.stdout, stderr=sys.stderr)
+        # Use subprocess directly to stream and filter --grep in Python.
+        process = subprocess.Popen(
+            full_cmd,
+            stdout=subprocess.PIPE,
+            stderr=sys.stderr,
+            text=True,
+            bufsize=1,
+        )
+        for line in process.stdout:
+            if pattern is None or pattern.search(line):
+                sys.stdout.write(line)
+                sys.stdout.flush()
         process.wait()
     except KeyboardInterrupt:
+        if process is not None:
+            try:
+                process.terminate()
+            except Exception:
+                pass
         sys.exit(0)
 
 if __name__ == "__main__":

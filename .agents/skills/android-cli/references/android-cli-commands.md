@@ -88,7 +88,7 @@ Suggested report format:
 - `android run` deploys and launches an APK; inspect `android run --help`.
 - `android emulator` manages AVDs; inspect `android emulator --help`.
 - `android analyze` inspects AAB/APK/JAR/AAR artifacts; inspect `android analyze --help`.
-- `android docs` searches the Android Knowledge Base for up-to-date APIs.
+- `android docs search "..."` searches the Android Knowledge Base for up-to-date APIs.
 - `android update` updates the CLI itself.
 
 ## MonoUI QA note

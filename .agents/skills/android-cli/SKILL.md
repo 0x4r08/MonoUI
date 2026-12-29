@@ -81,7 +81,7 @@ MonoUI package is `com.monoui.app`; launcher component is
 android run --help                         # deploy/launch an APK on a device
 android emulator --help                    # AVD lifecycle commands
 android help emulator                      # exact flags for your CLI version
-android docs "edge-to-edge Android 16"     # official docs search
+android docs search "edge-to-edge Android 16"  # official docs search
 ```
 
 Do not guess flags when a subcommand differs by version; read `--help` first.

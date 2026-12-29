@@ -47,8 +47,9 @@ Adapted from skydoves `android-testing-skills` `adb/control/injecting-input-and-
 | `wm dismiss-keyguard` | Dismiss insecure keyguard |
 | `wm user-rotation lock 0` | Lock rotation (0/1/2/3 = 0/90/180/270 degrees) |
 
-Width in dp = width px / (density / 160). MonoUI switches to its 600dp centered
-column at 600dp or wider.
+Width in dp = width px / (density / 160). A centered column capped at 600dp on
+tablets/foldables (600dp or wider) is a planned v1.2.0 requirement; live v1.1.0
+does not implement it.
 
 ## `settings` keys
 
