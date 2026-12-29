@@ -47,10 +47,11 @@ Adapted from skydoves `android-testing-skills` `adb/control/injecting-input-and-
 | `wm dismiss-keyguard` | Dismiss insecure keyguard |
 | `wm user-rotation lock 0` | Lock rotation (0/1/2/3 = 0/90/180/270 degrees) |
 
-Width in dp = width px / (density / 160). Live MonoUI v1.2.0 centers a content
+Width in dp = width px / (density / 160). Live MonoUI v1.3.0 centers a content
 column capped at 600dp on tablets/foldables (600dp or wider) through
-`UiFactory.cappedContentWidth`; verify with UI hierarchy bounds after a wide
-`wm size`/`wm density` override and reset both in teardown.
+`UiFactory.cappedContentWidth` in both MainActivity and MonoHomeActivity; verify
+with UI hierarchy bounds after a wide `wm size`/`wm density` override and reset
+both in teardown.
 
 ## `settings` keys
 
@@ -60,8 +61,8 @@ column capped at 600dp on tablets/foldables (600dp or wider) through
 | `global` | `transition_animation_scale` | Set to `0` |
 | `global` | `animator_duration_scale` | Set to `0` |
 | `system` | `font_scale` | Type-scale tests; e.g. `1.3` |
-| `secure` | `accessibility_display_daltonizer_enabled` | MonoUI grayscale | 
-| `secure` | `accessibility_display_daltonizer` | MonoUI grayscale mode `0` |
+| `secure` | `accessibility_display_daltonizer_enabled` | System color correction (read-only for MonoUI QA) |
+| `secure` | `accessibility_display_daltonizer` | System color correction mode (MonoUI never writes) |
 | `secure` | `long_press_timeout` | Stabilise long-press tests |
 | `global` | `policy_control` | e.g. `immersive.full=*` |
 

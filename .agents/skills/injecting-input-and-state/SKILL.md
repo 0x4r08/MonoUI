@@ -57,17 +57,17 @@ adb shell wm density reset
 ```
 
 `wm size`/`wm density` trigger a configuration change and recreate the foreground
-Activity. For MonoUI this must exercise `MainActivity.onSaveInstanceState`/`onRestoreInstanceState`
-and keep editor input state without crashing. Live v1.2.0 implements the 600dp
-centered-column tablet/foldable layout through `UiFactory.cappedContentWidth`;
-this configuration exercises both Activity recreation/state preservation and the
-centered column.
+Activity. For MonoUI this must exercise `MainActivity` and `MonoHomeActivity`
+recreation and keep studio/launcher state without crashing. Live v1.3.0
+implements the 600dp centered-column tablet/foldable layout through
+`UiFactory.cappedContentWidth`; this configuration exercises both Activity
+recreation/state preservation and the centered column.
 
 ### Foldable or tablet layout test on API 36 emulator
 
 Calculate width in dp as `pixels / (density / 160)`. `1280x1600` at density `320`
 is `640x800dp` (tablet width). `1080x2400` at density `420` is `411x914dp` (phone).
-On live v1.2.0, this 640dp configuration verifies Activity recreation and state
+On live v1.3.0, this 640dp configuration verifies Activity recreation and state
 preservation and that the content column is capped at 600dp centered
 (600dp = 1200px at density 320; on a wider 2560x1600 profile the column stays
 1200px wide centered with side margins).
@@ -96,9 +96,10 @@ Use a shell `trap` to guarantee both `reset` calls even when assertions fail.
 | Wipe app data/cache | `adb shell pm clear com.monoui.app` |
 | Modern stop | `adb shell cmd activity stop-app com.monoui.app` |
 
-`pm clear com.monoui.app` wipes `monoui_prefs` (including MonoUI's immutable
-first-run theme backup) and all local state. Use it only for deliberate clean-room
-tests and re-grant `WRITE_SECURE_SETTINGS` as needed. `am force-stop` preserves it.
+`pm clear com.monoui.app` wipes `monoui_prefs` (favorites, icon style,
+wallpaper filter/style/target/mode, live color seed, and photo URI state) and
+all local state. Use it only for deliberate clean-room tests; Play-safe v1.3.0
+has no runtime permission to re-grant. `am force-stop` preserves local state.
 
 ## 5. Launching Activities
 
@@ -136,13 +137,14 @@ adb shell cmd appops set com.monoui.app RUN_IN_BACKGROUND deny
 
 - [ ] `settings get global window_animation_scale` returns `0` or `0.0`.
 - [ ] Every `wm size`/`wm density` override has matching `reset` commands.
-- [ ] The 640dp-wide MonoUI launch keeps state across recreation and centers a
-      content column capped at 600dp (verify via UI hierarchy bounds on a wide
-      `wm size` profile such as 2560x1600 at density 320).
+- [ ] Both MainActivity and MonoHomeActivity keep state across the 640dp-wide
+      recreation and center a content column capped at 600dp (verify via UI
+      hierarchy bounds on a wide `wm size` profile such as 2560x1600 at density 320).
+- [ ] No permission grant/revoke or Shizuku setup step is required for MonoUI.
 - [ ] No `svc wifi`/`svc bluetooth`/`svc data` remains in scripts.
 
 ## References
 
 - `references/adb-shell-cheatsheet.md`: key codes, intent flags, settings keys, `cmd` services.
 - `.agents/skills/extracting-logs-with-logcat/SKILL.md`: crash/log capture after input.
-- `.agents/skills/installing-and-managing-apps/SKILL.md`: install, grant, uninstall commands.
+- `.agents/skills/installing-and-managing-apps/SKILL.md`: install, inspect, and reset commands.

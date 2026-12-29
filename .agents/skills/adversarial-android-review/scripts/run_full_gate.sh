@@ -10,18 +10,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-BASELINE_TESTS=44
+BASELINE_TESTS=75
 
 CHECKS=(
     "Unit tests"
     "Lint release"
     "Release APK"
+    "Release AAB"
     "APK budget gate"
-    "Shizuku IPC audit"
+    "Play safety audit"
     "Device script syntax"
 )
-RESULTS=(SKIP SKIP SKIP SKIP SKIP SKIP)
+RESULTS=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 DETAILS=(
+    "not run"
     "not run"
     "not run"
     "not run"
@@ -31,11 +33,11 @@ DETAILS=(
 )
 
 print_summary() {
-    printf '\n%-20s %-6s %s\n' "Check" "Result" "Detail"
-    printf '%-20s %-6s %s\n' "-----" "------" "------"
+    printf '\n%-22s %-6s %s\n' "Check" "Result" "Detail"
+    printf '%-22s %-6s %s\n' "-----" "------" "------"
     local i
     for i in "${!CHECKS[@]}"; do
-        printf '%-20s %-6s %s\n' "${CHECKS[$i]}" "${RESULTS[$i]}" "${DETAILS[$i]}"
+        printf '%-22s %-6s %s\n' "${CHECKS[$i]}" "${RESULTS[$i]}" "${DETAILS[$i]}"
     done
 }
 
@@ -279,78 +281,110 @@ apk_bytes="$(wc -c < "$apk_path" | tr -d '[:space:]')"
 if [[ ! "$apk_bytes" =~ ^[0-9]+$ ]]; then
     fail_gate 2 "could not determine APK byte size" "wc -c returned a non-numeric size"
 fi
+if (( apk_bytes >= 180000 )); then
+    fail_gate 2 "${apk_bytes} bytes at or above 180000" "release APK must stay strictly below 180000 bytes"
+fi
 mark_pass 2 "${apk_bytes} bytes"
 printf 'Release APK: %s bytes\n' "$apk_bytes"
 
-# 4. APK budget gate
+# 4. Release AAB
+if ( cd "$ROOT_DIR" && ./gradlew bundleRelease --console=plain ); then
+    :
+else
+    fail_gate 3 "Gradle bundleRelease failed" "bundleRelease exited nonzero"
+fi
+aab_path="$ROOT_DIR/app/build/outputs/bundle/release/app-release.aab"
+if [[ ! -f "$aab_path" || ! -s "$aab_path" ]]; then
+    fail_gate 3 "missing release AAB" "bundleRelease did not produce app-release.aab"
+fi
+if ! command -v unzip >/dev/null 2>&1; then
+    fail_gate 3 "unzip unavailable" "unzip is required to verify release AAB structure"
+fi
+aab_entries="$TMP_DIR/aab_entries.txt"
+if ! unzip -Z1 -- "$aab_path" >"$aab_entries" 2>"$TMP_DIR/aab_unzip_err"; then
+    fail_gate 3 "unreadable release AAB" "unzip failed to list app-release.aab entries"
+fi
+for required_entry in "base/manifest/AndroidManifest.xml" "base/dex/classes.dex"; do
+    if ! grep -qxF "$required_entry" "$aab_entries"; then
+        fail_gate 3 "AAB missing ${required_entry}" "release AAB structure is incomplete"
+    fi
+done
+aab_bytes="$(wc -c < "$aab_path" | tr -d '[:space:]')"
+if [[ ! "$aab_bytes" =~ ^[0-9]+$ ]]; then
+    fail_gate 3 "could not determine AAB byte size" "wc -c returned a non-numeric size"
+fi
+mark_pass 3 "${aab_bytes} bytes"
+printf 'Release AAB: %s bytes\n' "$aab_bytes"
+
+# 5. APK budget gate
 budget_script="$ROOT_DIR/.agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh"
 if [[ ! -x "$budget_script" ]]; then
-    fail_gate 3 "missing or non-executable check_apk_budget.sh" "budget script not executable at .agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh"
+    fail_gate 4 "missing or non-executable check_apk_budget.sh" "budget script not executable at .agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh"
 fi
 budget_log="$TMP_DIR/budget.log"
 if ( cd "$ROOT_DIR" && "$budget_script" ) >"$budget_log" 2>&1; then
     :
 else
     cat "$budget_log" >&2 || true
-    fail_gate 3 "check_apk_budget.sh exited nonzero" "budget gate reported failure"
+    fail_gate 4 "check_apk_budget.sh exited nonzero" "budget gate reported failure"
 fi
 budget_apk_bytes="$(awk -F= '$1 == "apk_bytes" {print $2; exit}' "$budget_log" | tr -d '[:space:]' || true)"
 budget_forbidden="$(awk -F= '$1 == "forbidden_deps" {print $2; exit}' "$budget_log" | tr -d '[:space:]' || true)"
 if ! grep -qE '^RESULT: PASS[[:space:]]*$' "$budget_log"; then
     cat "$budget_log" >&2 || true
-    fail_gate 3 "RESULT: PASS not found" "check_apk_budget.sh did not print RESULT: PASS"
+    fail_gate 4 "RESULT: PASS not found" "check_apk_budget.sh did not print RESULT: PASS"
 fi
 if [[ -z "$budget_apk_bytes" || ! "$budget_apk_bytes" =~ ^[0-9]+$ ]]; then
     cat "$budget_log" >&2 || true
-    fail_gate 3 "apk_bytes=N missing from budget output" "check_apk_budget.sh missing machine-readable apk_bytes line"
+    fail_gate 4 "apk_bytes=N missing from budget output" "check_apk_budget.sh missing machine-readable apk_bytes line"
 fi
 if [[ -z "$budget_forbidden" || ! "$budget_forbidden" =~ ^[0-9]+$ ]]; then
     cat "$budget_log" >&2 || true
-    fail_gate 3 "forbidden_deps=N missing from budget output" "check_apk_budget.sh missing machine-readable forbidden_deps line"
+    fail_gate 4 "forbidden_deps=N missing from budget output" "check_apk_budget.sh missing machine-readable forbidden_deps line"
 fi
 if [[ "$budget_forbidden" != "0" ]]; then
     cat "$budget_log" >&2 || true
-    fail_gate 3 "forbidden_deps=${budget_forbidden}" "forbidden runtime dependencies detected"
+    fail_gate 4 "forbidden_deps=${budget_forbidden}" "forbidden runtime dependencies detected"
 fi
 if [[ "$budget_apk_bytes" != "$apk_bytes" ]]; then
     cat "$budget_log" >&2 || true
-    fail_gate 3 "apk_bytes=${budget_apk_bytes} does not match wc -c ${apk_bytes}" "budget script APK byte count mismatch"
+    fail_gate 4 "apk_bytes=${budget_apk_bytes} does not match wc -c ${apk_bytes}" "budget script APK byte count mismatch"
 fi
-mark_pass 3 "0 forbidden deps (apk_bytes=${budget_apk_bytes})"
+mark_pass 4 "0 forbidden deps (apk_bytes=${budget_apk_bytes})"
 printf 'APK budget passed: %s forbidden deps, apk_bytes=%s\n' "$budget_forbidden" "$budget_apk_bytes"
 
-# 5. Shizuku IPC audit
-audit_script="$ROOT_DIR/.agents/skills/shizuku-ipc-hardening/scripts/audit_shizuku_ipc.sh"
+# 6. Play safety audit (static source/gradle/manifest + merged APK permissions)
+audit_script="$ROOT_DIR/.agents/skills/play-store-zero-priv-security/scripts/audit_play_safety.sh"
 if [[ ! -x "$audit_script" ]]; then
-    fail_gate 4 "missing or non-executable audit_shizuku_ipc.sh" "audit script not executable at .agents/skills/shizuku-ipc-hardening/scripts/audit_shizuku_ipc.sh"
+    fail_gate 5 "missing or non-executable audit_play_safety.sh" "audit script not executable at .agents/skills/play-store-zero-priv-security/scripts/audit_play_safety.sh"
 fi
-audit_log="$TMP_DIR/audit.log"
-if ( cd "$ROOT_DIR" && "$audit_script" ) >"$audit_log" 2>&1; then
+audit_log="$TMP_DIR/play_audit.log"
+if ( cd "$ROOT_DIR" && "$audit_script" --apk "$apk_path" --aab "$aab_path" ) >"$audit_log" 2>&1; then
     :
 else
     cat "$audit_log" >&2 || true
-    fail_gate 4 "audit_shizuku_ipc.sh exited nonzero" "IPC audit reported failure"
+    fail_gate 5 "audit_play_safety.sh exited nonzero" "Play safety audit reported failure"
 fi
 if ! grep -qE '^RESULT: PASS[[:space:]]*$' "$audit_log"; then
     cat "$audit_log" >&2 || true
-    fail_gate 4 "RESULT: PASS not found" "audit_shizuku_ipc.sh did not print RESULT: PASS"
+    fail_gate 5 "RESULT: PASS not found" "audit_play_safety.sh did not print RESULT: PASS"
 fi
-mark_pass 4 "RESULT: PASS"
-printf 'Shizuku IPC audit passed: RESULT: PASS\n'
+mark_pass 5 "RESULT: PASS"
+printf 'Play safety audit passed: RESULT: PASS\n'
 
-# 6. Device script syntax
+# 7. Device script syntax
 verify_script="$ROOT_DIR/scripts/verify_device.sh"
 if [[ ! -f "$verify_script" ]]; then
-    fail_gate 5 "missing scripts/verify_device.sh" "device verification script missing"
+    fail_gate 6 "missing scripts/verify_device.sh" "device verification script missing"
 fi
 syntax_log="$TMP_DIR/bashn.log"
 if bash -n "$verify_script" 2>"$syntax_log"; then
     :
 else
     cat "$syntax_log" >&2 || true
-    fail_gate 5 "bash -n failed for scripts/verify_device.sh" "device script syntax error"
+    fail_gate 6 "bash -n failed for scripts/verify_device.sh" "device script syntax error"
 fi
-mark_pass 5 "bash -n passed for scripts/verify_device.sh"
+mark_pass 6 "bash -n passed for scripts/verify_device.sh"
 printf 'Device script syntax passed: scripts/verify_device.sh\n'
 
 print_summary

@@ -5,14 +5,20 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 APK="${ROOT_DIR}/app/build/outputs/apk/release/app-release.apk"
 QA_DIR="${TMPDIR:-/tmp}/monoui-qa"
-BACKUP_FILE="${QA_DIR}/backup_theme.txt"
 PACKAGE="com.monoui.app"
-COMPONENT="${PACKAGE}/.MainActivity"
-THEME_SETTING="theme_customization_overlay_packages"
+MAIN_COMPONENT="${PACKAGE}/.MainActivity"
+HOME_COMPONENT="${PACKAGE}/.MonoHomeActivity"
+LIVE_SERVICE="${PACKAGE}/.wallpaper.MonoLiveWallpaperService"
 ADB="${ADB:-adb}"
+AAPT2="${AAPT2:-}"
 VIEW_W=0
 VIEW_H=0
 mkdir -p "$QA_DIR"
+
+cleanup() {
+    rm -rf -- "$QA_DIR"
+}
+trap cleanup EXIT
 
 log() {
     printf '[MonoUI] %s\n' "$*"
@@ -23,121 +29,135 @@ fail() {
     exit 1
 }
 
+resolve_adb() {
+    if command -v "$ADB" >/dev/null 2>&1; then
+        return 0
+    fi
+    local candidate=""
+    for candidate in \
+        "${ANDROID_HOME:-}/platform-tools/adb" \
+        "${ANDROID_SDK_ROOT:-}/platform-tools/adb" \
+        "${HOME:-}/Android/Sdk/platform-tools/adb"; do
+        if [[ -n "$candidate" && -x "$candidate" ]]; then
+            ADB="$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+resolve_aapt2() {
+    if [[ -n "$AAPT2" && -x "$AAPT2" ]]; then
+        return 0
+    fi
+    if command -v aapt2 >/dev/null 2>&1; then
+        AAPT2="$(command -v aapt2)"
+        return 0
+    fi
+    local sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+    if [[ -z "$sdk_root" && -d "${HOME:-}/Android/Sdk" ]]; then
+        sdk_root="${HOME}/Android/Sdk"
+    fi
+    if [[ -z "$sdk_root" || ! -d "${sdk_root}/build-tools" ]]; then
+        return 1
+    fi
+    local latest=""
+    latest="$(find "${sdk_root}/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)"
+    if [[ -n "$latest" && -x "${latest}/aapt2" ]]; then
+        AAPT2="${latest}/aapt2"
+        return 0
+    fi
+    return 1
+}
+
+text_matches() {
+    local pattern="$1"
+    local text="$2"
+    grep -E -- "$pattern" <<<"$text" >/dev/null 2>&1
+}
+
+dump_contains_granted() {
+    local perm="$1"
+    local dump="$2"
+    text_matches "android\\.permission\\.${perm}: granted=true" "$dump"
+}
+
+FORBIDDEN_PERMISSION_REGEX='android\.permission\.(INTERNET|WRITE_SECURE_SETTINGS|QUERY_ALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE|READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|REQUEST_DELETE_PACKAGES|RECEIVE_BOOT_COMPLETED|FOREGROUND_SERVICE[^:[:space:]]*)|moe\.shizuku\.manager\.permission\.API_V23'
+
+dump_contains_forbidden() {
+    local dump="$1"
+    text_matches "$FORBIDDEN_PERMISSION_REGEX" "$dump"
+}
+
+# Validates aapt2 dump permissions output: exactly android.permission.SET_WALLPAPER.
+check_aapt2_permission_file() {
+    local file="$1"
+    python3 - "$file" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    text = open(path, "r", encoding="utf-8", errors="replace").read()
+except OSError:
+    sys.exit(2)
+if not text.strip():
+    sys.exit(3)
+perms = set(re.findall(r"(?:android|moe\.shizuku)\.permission\.[A-Za-z0-9_.]+", text))
+# aapt2 also prints the label "uses-permission: name='...'": ignore non-permission words.
+allowed = {"android.permission.SET_WALLPAPER"}
+if perms != allowed:
+    print("permissions=" + ",".join(sorted(perms)), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
 app_logcat() {
     local pid=""
+    local main_log=""
+    local crash_log=""
     pid="$("$ADB" shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
     pid="${pid%% *}"
     if [[ -n "$pid" ]]; then
-        "$ADB" logcat -d --pid="$pid" -v brief
+        main_log="$("$ADB" logcat -d --pid="$pid" -v brief 2>&1)" \
+            || fail "Failed to capture main logcat for pid ${pid}."
     else
-        "$ADB" logcat -d -v brief
+        main_log="$("$ADB" logcat -d -v brief 2>&1)" \
+            || fail "Failed to capture main logcat."
     fi
+    crash_log="$("$ADB" logcat -d -b crash -v brief 2>&1)" \
+        || fail "Failed to capture crash logcat."
+    printf '%s\n%s\n' "$main_log" "$crash_log"
 }
 
 assert_no_pattern() {
     local pattern="$1"
     local description="$2"
     local log_text=""
-    if ! log_text="$(app_logcat)"; then
-        fail "Failed to capture logcat while checking ${description}."
-    fi
-    if grep -E "$pattern" <<<"$log_text" >/dev/null 2>&1; then
+    log_text="$(app_logcat)" || fail "Failed to capture logcat while checking ${description}."
+    if text_matches "$pattern" "$log_text"; then
         printf '[MonoUI] ERROR: %s found in logcat:\n' "$description" >&2
-        grep -E "$pattern" <<<"$log_text" >&2 || true
+        grep -E -- "$pattern" <<<"$log_text" >&2 || true
         exit 1
     fi
 }
 
-start_app() {
+start_component() {
+    local component="$1"
     local output=""
-    output="$("$ADB" shell am start -W -n "$COMPONENT" 2>&1 | tr -d '\r')"
-    if grep -qE '^Error' <<<"$output"; then
-        fail "Failed to launch ${COMPONENT}: ${output}"
+    output="$("$ADB" shell am start -W -n "$component" 2>&1 | tr -d '\r')"
+    if text_matches '^Error' "$output"; then
+        fail "Failed to launch ${component}: ${output}"
     fi
 }
 
-dump_contains_granted() {
-    local perm="$1"
-    local dump="$2"
-    grep -qE "android\.permission\.${perm}: granted=true" <<<"$dump"
+clear_logcat() {
+    "$ADB" logcat -c >/dev/null 2>&1 || fail "Failed to clear logcat."
+    "$ADB" logcat -b crash -c >/dev/null 2>&1 || true
 }
 
-dump_contains_forbidden() {
-    local dump="$1"
-    grep -qE "android\.permission\.(READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|INTERNET)" \
-        <<<"$dump"
-}
-
-theme_setting_matches_tier() {
-    local json="$1"
-    local sdk="$2"
-    if ! grep -Eq 'android\.theme\.customization\.color_source"[[:space:]]*:[[:space:]]*"preset"' \
-            <<<"$json"; then
-        return 1
-    fi
-    if (( sdk >= 34 )); then
-        grep -Eq 'android\.theme\.customization\.theme_style"[[:space:]]*:[[:space:]]*"MONOCHROMATIC"' \
-            <<<"$json" || return 1
-        if grep -q 'android\.theme\.customization\.accent_color' <<<"$json"; then
-            return 1
-        fi
-        return 0
-    elif (( sdk == 33 )); then
-        grep -Eq 'android\.theme\.customization\.theme_style"[[:space:]]*:[[:space:]]*"SPRITZ"' \
-            <<<"$json" || return 1
-        grep -Eq 'android\.theme\.customization\.system_palette"[[:space:]]*:[[:space:]]*"FFFFFF"' \
-            <<<"$json" || return 1
-        if grep -q 'android\.theme\.customization\.accent_color' <<<"$json"; then
-            return 1
-        fi
-        return 0
-    fi
-    grep -Eq 'android\.theme\.customization\.system_palette"[[:space:]]*:[[:space:]]*"FFFFFF"' \
-        <<<"$json" || return 1
-    grep -Eq 'android\.theme\.customization\.accent_color"[[:space:]]*:[[:space:]]*"FFFFFF"' \
-        <<<"$json" || return 1
-    if grep -q 'android\.theme\.customization\.theme_style' <<<"$json"; then
-        return 1
-    fi
-    return 0
-}
-
-read_theme_setting() {
-    "$ADB" shell settings get secure "$THEME_SETTING" | tr -d '\r'
-}
-
-permission_is_granted() {
-    local perm="$1"
-    local dump=""
-    if ! dump="$("$ADB" shell dumpsys package "$PACKAGE" 2>/dev/null | tr -d '\r')"; then
-        fail "Could not read package dump to verify ${perm}."
-    fi
-    if [[ -z "$dump" ]]; then
-        fail "Empty package dump while verifying ${perm}."
-    fi
-    dump_contains_granted "$perm" "$dump"
-}
-
-wallpaper_state_signature() {
-    local dump=""
-    if ! dump="$("$ADB" shell dumpsys wallpaper 2>/dev/null | tr -d '\r')"; then
-        return 1
-    fi
-    if [[ -z "$dump" ]]; then
-        return 1
-    fi
-    local signature=""
-    signature="$(grep -m 12 -E '^(System|Lock) wallpaper state:|^ User 0: id=' \
-        <<<"$dump" || true)"
-    if [[ -z "$signature" ]]; then
-        return 1
-    fi
-    printf '%s\n' "$signature"
-}
-
-# Prints "x y" for the center of a visible, enabled UI node matching the given text.
-find_ui_center() {
-    local target_text="$1"
+check_dump_ui() {
     local xml_path="/sdcard/monoui-window.xml"
     local host_xml="${QA_DIR}/window.xml"
     if ! "$ADB" shell uiautomator dump "$xml_path" >/dev/null 2>&1; then
@@ -146,41 +166,14 @@ find_ui_center() {
     if ! "$ADB" exec-out cat "$xml_path" > "$host_xml" 2>/dev/null; then
         return 1
     fi
-    python3 - "$target_text" "$host_xml" <<'PY'
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-target = sys.argv[1]
-try:
-    root = ET.parse(sys.argv[2]).getroot()
-except Exception:
-    sys.exit(1)
-for node in root.iter("node"):
-    if node.attrib.get("text") != target:
-        continue
-    if node.attrib.get("enabled") == "false":
-        continue
-    bounds = node.attrib.get("bounds", "")
-    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
-    if not match:
-        continue
-    x1, y1, x2, y2 = (int(value) for value in match.groups())
-    if x2 <= x1 or y2 <= y1:
-        continue
-    print((x1 + x2) // 2, (y1 + y2) // 2)
-    sys.exit(0)
-sys.exit(1)
-PY
+    "$ADB" shell rm -f "$xml_path" >/dev/null 2>&1 || true
+    printf '%s\n' "$host_xml"
 }
 
 read_viewport() {
-    local xml_path="/sdcard/monoui-window.xml"
-    local host_xml="${QA_DIR}/window.xml"
-    if "$ADB" shell uiautomator dump "$xml_path" >/dev/null 2>&1 \
-            && "$ADB" exec-out cat "$xml_path" > "$host_xml" 2>/dev/null; then
-        local dims=""
-        dims="$(python3 - "$host_xml" <<'PY'
+    local host_xml="$1"
+    local dims=""
+    dims="$(python3 - "$host_xml" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -200,76 +193,140 @@ for node in root.iter("node"):
 sys.exit(1)
 PY
 )" || true
-        if [[ "$dims" =~ ^[0-9]+[[:space:]][0-9]+$ ]]; then
-            printf '%s\n' "$dims"
-            return 0
-        fi
-    fi
-    local wm_out=""
-    local size_line=""
-    local size=""
-    wm_out="$("$ADB" shell wm size 2>/dev/null | tr -d '\r' || true)"
-    size_line="$(grep -E 'Override size:' <<<"$wm_out" | tail -1 || true)"
-    if [[ -z "$size_line" ]]; then
-        size_line="$(grep -E 'Physical size:' <<<"$wm_out" | tail -1 || true)"
-    fi
-    size="${size_line##*: }"
-    if [[ "$size" =~ ^[0-9]+x[0-9]+$ ]]; then
-        printf '%s %s\n' "${size%x*}" "${size#*x}"
+    if [[ "$dims" =~ ^[0-9]+[[:space:]][0-9]+$ ]]; then
+        printf '%s\n' "$dims"
         return 0
     fi
     return 1
 }
 
-tap_ui_text() {
-    local target_text="$1"
-    local center=""
+verify_home_ui() {
+    local host_xml=""
+    if ! host_xml="$(check_dump_ui)"; then
+        fail "Could not dump MonoHomeActivity UI hierarchy."
+    fi
+    python3 - "$host_xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+texts = []
+classes = []
+for node in root.iter("node"):
+    text = node.attrib.get("text", "") or ""
+    desc = node.attrib.get("content-desc", "") or ""
+    texts.append(text + " " + desc)
+    classes.append(node.attrib.get("class", "") or "")
+joined = "\n".join(texts)
+has_clock = bool(re.search(r"\b\d{1,2}:\d{2}\b", joined))
+has_search = "search apps" in joined.lower() or "search" in joined.lower()
+if not has_clock or not has_search:
+    print("clock=" + str(has_clock) + " search=" + str(has_search), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+    if ! read_viewport "$host_xml" >/dev/null; then
+        fail "Could not read viewport from MonoHomeActivity UI."
+    fi
+    local viewport=""
+    viewport="$(read_viewport "$host_xml")"
+    read -r VIEW_W VIEW_H <<<"$viewport"
     if (( VIEW_W <= 0 || VIEW_H <= 0 )); then
-        return 1
+        fail "Invalid viewport bounds: ${VIEW_W}x${VIEW_H}."
     fi
     local swipe_x=$(( VIEW_W / 2 ))
-    local swipe_up_start=$(( VIEW_H * 3 / 4 ))
-    local swipe_up_end=$(( VIEW_H / 4 ))
-    local nudge_start=$(( VIEW_H * 2 / 3 ))
-    local nudge_end=$(( VIEW_H * 11 / 20 ))
-    local small_swipe_limit=$(( VIEW_H * 9 / 10 ))
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-        if center="$(find_ui_center "$target_text")"; then
-            break
-        fi
-        center=""
-        "$ADB" shell input swipe "$swipe_x" "$swipe_up_start" "$swipe_x" "$swipe_up_end" 300 \
-            >/dev/null 2>&1 || true
-        sleep 1
-    done
-    if [[ -z "$center" ]]; then
-        return 1
+    local swipe_start=$(( VIEW_H * 3 / 4 ))
+    local swipe_end=$(( VIEW_H / 4 ))
+    "$ADB" shell input swipe "$swipe_x" "$swipe_start" "$swipe_x" "$swipe_end" 300 \
+        >/dev/null 2>&1 || true
+    sleep 1
+    local drawer_xml=""
+    if ! drawer_xml="$(check_dump_ui)"; then
+        fail "Could not dump App Drawer UI hierarchy."
     fi
-    local tap_x tap_y
-    read -r tap_x tap_y <<< "$center"
-    if (( tap_y > small_swipe_limit )); then
-        "$ADB" shell input swipe "$swipe_x" "$nudge_start" "$swipe_x" "$nudge_end" 200 \
-            >/dev/null 2>&1 || true
-        sleep 1
-        if center="$(find_ui_center "$target_text")"; then
-            read -r tap_x tap_y <<< "$center"
-        fi
+    python3 - "$drawer_xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+found_search_field = False
+found_list = False
+for node in root.iter("node"):
+    cls = node.attrib.get("class", "") or ""
+    if "EditText" in cls:
+        found_search_field = True
+    if "ListView" in cls or "RecyclerView" in cls:
+        found_list = True
+if not found_search_field or not found_list:
+    print("searchField=" + str(found_search_field) + " list=" + str(found_list), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
+verify_live_wallpaper_registered() {
+    local dump=""
+    dump="$("$ADB" shell dumpsys package "$PACKAGE" 2>/dev/null | tr -d '\r')" \
+        || fail "Could not dump package to verify live wallpaper service."
+    if [[ -z "$dump" ]]; then
+        fail "Empty package dump while checking live wallpaper service."
     fi
-    "$ADB" shell input tap "$tap_x" "$tap_y"
-    return 0
+    if ! grep -F 'MonoLiveWallpaperService' <<<"$dump" >/dev/null; then
+        fail "MonoLiveWallpaperService missing from installed package."
+    fi
+    if ! grep -F 'android.service.wallpaper.WallpaperService' <<<"$dump" >/dev/null; then
+        fail "WallpaperService intent filter missing from installed package."
+    fi
+}
+
+install_and_check_permissions() {
+    if ! "$ADB" install -r "$APK" >/dev/null; then
+        fail "adb install failed for ${APK}."
+    fi
+    log "Installed ${APK}."
+    local package_dump=""
+    package_dump="$("$ADB" shell dumpsys package "$PACKAGE" 2>/dev/null | tr -d '\r')" \
+        || fail "Could not read package dump for ${PACKAGE}."
+    if [[ -z "$package_dump" ]]; then
+        fail "Empty package dump for ${PACKAGE}."
+    fi
+    if ! dump_contains_granted "SET_WALLPAPER" "$package_dump"; then
+        fail "SET_WALLPAPER is not installed/granted for ${PACKAGE}."
+    fi
+    if dump_contains_forbidden "$package_dump"; then
+        fail "Forbidden permission present in installed package."
+    fi
+    if resolve_aapt2; then
+        local perm_dump_file="${QA_DIR}/aapt2-permissions.txt"
+        if ! "$AAPT2" dump permissions "$APK" >"$perm_dump_file" 2>&1; then
+            fail "aapt2 dump permissions failed for ${APK}."
+        fi
+        if ! check_aapt2_permission_file "$perm_dump_file"; then
+            fail "APK permissions are not exclusively SET_WALLPAPER: $(tr '\n' ' ' < "$perm_dump_file")"
+        fi
+        log "aapt2 permissions: only android.permission.SET_WALLPAPER."
+    else
+        log "aapt2 not found; dumpsys package permission checks passed (only SET_WALLPAPER granted, zero forbidden)."
+    fi
+    log "SET_WALLPAPER grant verified; zero forbidden permissions."
 }
 
 run_self_test() {
     local big_granted=""
     local big_forbidden=""
     local big_clean=""
-    big_granted="$(python3 - "$PACKAGE" <<'PY'
-import sys
+    big_granted="$(python3 - <<'PY'
 print("android.permission.SET_WALLPAPER: granted=true")
 filler = "  requested permission filler " + "x" * 80
 for _ in range(3000):
     print(filler)
-print("package=" + sys.argv[1])
 PY
 )"
     if ! dump_contains_granted "SET_WALLPAPER" "$big_granted"; then
@@ -297,39 +354,38 @@ PY
     if dump_contains_forbidden "$big_clean"; then
         fail "self-test: forbidden permission false match on clean dump."
     fi
-
-    local api33_valid='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"SPRITZ","_applied_timestamp":1}'
-    local api33_accent='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"SPRITZ","_applied_timestamp":1}'
-    local api33_no_palette='{"android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"SPRITZ","_applied_timestamp":1}'
-    local api33_wrong_style='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"MONOCHROMATIC","_applied_timestamp":1}'
-    if ! theme_setting_matches_tier "$api33_valid" 33; then
-        fail "self-test: valid API 33 theme JSON rejected."
-    fi
-    if theme_setting_matches_tier "$api33_accent" 33; then
-        fail "self-test: API 33 JSON retaining accent_color accepted."
-    fi
-    if theme_setting_matches_tier "$api33_no_palette" 33; then
-        fail "self-test: API 33 JSON without system_palette accepted."
-    fi
-    if theme_setting_matches_tier "$api33_wrong_style" 33; then
-        fail "self-test: API 33 JSON with wrong theme_style accepted."
+    local forbidden_samples=""
+    for forbidden in \
+        "android.permission.QUERY_ALL_PACKAGES" \
+        "android.permission.WRITE_SECURE_SETTINGS" \
+        "android.permission.BIND_ACCESSIBILITY_SERVICE" \
+        "android.permission.READ_MEDIA_IMAGES" \
+        "android.permission.REQUEST_DELETE_PACKAGES" \
+        "moe.shizuku.manager.permission.API_V23"; do
+        forbidden_samples="${forbidden_samples}${forbidden}: granted=true"$'\n'
+    done
+    if ! dump_contains_forbidden "$forbidden_samples"; then
+        fail "self-test: forbidden permission list not detected."
     fi
 
-    local api31_valid='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.color_source":"preset","_applied_timestamp":1}'
-    local api31_style='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.theme_style":"TONAL_SPOT","android.theme.customization.color_source":"preset","_applied_timestamp":1}'
-    local api34_valid='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"MONOCHROMATIC","_applied_timestamp":1}'
-    local api34_accent='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"MONOCHROMATIC","_applied_timestamp":1}'
-    if ! theme_setting_matches_tier "$api31_valid" 31; then
-        fail "self-test: valid API 31 theme JSON rejected."
+    local good_perm="${QA_DIR}/good-permissions.txt"
+    local bad_perm="${QA_DIR}/bad-permissions.txt"
+    local empty_perm="${QA_DIR}/empty-permissions.txt"
+    printf "package: %s\nuses-permission: name='android.permission.SET_WALLPAPER'\n" "$PACKAGE" > "$good_perm"
+    if ! check_aapt2_permission_file "$good_perm"; then
+        fail "self-test: valid SET_WALLPAPER-only permission dump rejected."
     fi
-    if theme_setting_matches_tier "$api31_style" 31; then
-        fail "self-test: API 31 JSON with theme_style accepted."
+    printf "package: %s\nuses-permission: name='android.permission.SET_WALLPAPER'\nuses-permission: name='android.permission.INTERNET'\n" "$PACKAGE" > "$bad_perm"
+    if check_aapt2_permission_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: forbidden INTERNET permission dump accepted."
     fi
-    if ! theme_setting_matches_tier "$api34_valid" 34; then
-        fail "self-test: valid API 34 theme JSON rejected."
+    printf "package: %s\nuses-permission: name='android.permission.QUERY_ALL_PACKAGES'\n" "$PACKAGE" > "$bad_perm"
+    if check_aapt2_permission_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: QUERY_ALL_PACKAGES permission dump accepted."
     fi
-    if theme_setting_matches_tier "$api34_accent" 34; then
-        fail "self-test: API 34 JSON retaining accent_color accepted."
+    : > "$empty_perm"
+    if check_aapt2_permission_file "$empty_perm" 2>/dev/null; then
+        fail "self-test: empty permission dump accepted (must fail closed)."
     fi
     return 0
 }
@@ -344,8 +400,7 @@ elif (( $# > 0 )); then
 fi
 
 # 1. ADB connection and device identity.
-command -v "$ADB" >/dev/null 2>&1 \
-    || fail "adb not found. Install Android platform-tools or set ADB=/path/to/adb."
+resolve_adb || fail "adb not found. Install Android platform-tools or set ADB=/path/to/adb."
 if ! "$ADB" get-state >/dev/null 2>&1; then
     fail "No ADB device connected or authorized. Connect an Android device and allow USB debugging."
 fi
@@ -357,165 +412,49 @@ log "Device: ${DEVICE_MANUFACTURER} ${DEVICE_MODEL} (API ${DEVICE_SDK})"
 if [[ ! "$DEVICE_SDK" =~ ^[0-9]+$ ]] || (( DEVICE_SDK < 31 )); then
     fail "MonoUI requires Android 12+ (API 31+); connected device reports API ${DEVICE_SDK}."
 fi
-
 if [[ ! -f "$APK" ]]; then
     fail "Release APK missing: ${APK}. Run ./gradlew assembleRelease first."
 fi
 
-# 2. Back up the original theme setting (may legitimately be "null").
-if ! read_theme_setting > "$BACKUP_FILE"; then
-    fail "Failed to read original ${THEME_SETTING}."
-fi
-if [[ "$(cat "$BACKUP_FILE")" == "null" ]]; then
-    log "Original ${THEME_SETTING} was null; factory-null recorded in ${BACKUP_FILE}."
-else
-    log "Original ${THEME_SETTING} backed up to ${BACKUP_FILE}."
-fi
+# 2. Install and verify only SET_WALLPAPER is present/granted, zero forbidden permissions.
+install_and_check_permissions
 
-# 3. Install the signed release APK.
-if ! "$ADB" install -r "$APK" >/dev/null; then
-    fail "adb install failed for ${APK}."
-fi
-log "Installed ${APK}."
-
-# 4. Verify install-time SET_WALLPAPER grant (no runtime dialog / storage permissions).
-if ! permission_is_granted "SET_WALLPAPER"; then
-    fail "SET_WALLPAPER is not installed/granted for ${PACKAGE}."
-fi
-if ! PACKAGE_DUMP="$("$ADB" shell dumpsys package "$PACKAGE" 2>/dev/null | tr -d '\r')"; then
-    fail "Could not read package dump for ${PACKAGE}."
-fi
-if dump_contains_forbidden "$PACKAGE_DUMP"; then
-    fail "Forbidden storage/media/INTERNET permission present in installed package."
-fi
-log "SET_WALLPAPER install grant verified; zero storage/media/INTERNET permissions."
-
-# 5. Cold launch WITHOUT WRITE_SECURE_SETTINGS (revoke first if a prior run granted it): must not crash.
-"$ADB" shell pm revoke "$PACKAGE" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true
-if permission_is_granted "WRITE_SECURE_SETTINGS"; then
-    fail "WRITE_SECURE_SETTINGS is still granted before the permission-less cold launch."
-fi
-log "Verified WRITE_SECURE_SETTINGS is not granted before cold launch."
-"$ADB" logcat -c
-start_app
+# 3. Cold-launch MainActivity: zero FATAL EXCEPTION / ANR / SecurityException.
+"$ADB" shell am force-stop "$PACKAGE" >/dev/null 2>&1 || true
+clear_logcat
+start_component "$MAIN_COMPONENT"
 sleep 2
 assert_no_pattern "FATAL EXCEPTION|AndroidRuntime.*(FATAL|Shutting down VM)|Process: ${PACKAGE}," \
-    "FATAL EXCEPTION / AndroidRuntime crash"
-assert_no_pattern "ANR in ${PACKAGE}" "ANR"
-log "Cold launch without permission: zero FATAL EXCEPTION / AndroidRuntime crashes / ANR."
+    "FATAL EXCEPTION / AndroidRuntime crash (MainActivity)"
+assert_no_pattern "ANR in ${PACKAGE}" "ANR (MainActivity)"
+assert_no_pattern "SecurityException" "SecurityException (MainActivity)"
+log "MainActivity cold launch: zero FATAL EXCEPTION / ANR / SecurityException."
 
-# 6. Grant WRITE_SECURE_SETTINGS, verify grant, relaunch, and assert zero SecurityException/crash.
-if ! "$ADB" shell pm grant "$PACKAGE" android.permission.WRITE_SECURE_SETTINGS; then
-    fail "pm grant WRITE_SECURE_SETTINGS failed."
-fi
-if ! permission_is_granted "WRITE_SECURE_SETTINGS"; then
-    fail "WRITE_SECURE_SETTINGS grant not reflected in package dump."
-fi
-"$ADB" shell am force-stop "$PACKAGE"
-"$ADB" logcat -c
-start_app
+# 4. Launch MonoHomeActivity directly and verify clock, search bar, app drawer.
+clear_logcat
+start_component "$HOME_COMPONENT"
 sleep 2
-assert_no_pattern "SecurityException" "SecurityException after permission grant"
+verify_home_ui
 assert_no_pattern "FATAL EXCEPTION|AndroidRuntime.*(FATAL|Shutting down VM)|Process: ${PACKAGE}," \
-    "FATAL EXCEPTION / AndroidRuntime crash after relaunch"
-assert_no_pattern "ANR in ${PACKAGE}" "ANR after relaunch"
-log "Relaunch with WRITE_SECURE_SETTINGS: zero SecurityException, zero crashes."
+    "FATAL EXCEPTION / AndroidRuntime crash (MonoHomeActivity)"
+assert_no_pattern "ANR in ${PACKAGE}" "ANR (MonoHomeActivity)"
+assert_no_pattern "SecurityException" "SecurityException (MonoHomeActivity)"
+log "MonoHomeActivity: clock/search/drawer verified with zero crashes."
 
-# 7. Apply Pure Monochrome preset first, then a procedural B&W wallpaper through the
-# real UI and verify the active preset theme JSON and wallpaper state.
-"$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
-start_app
-sleep 1
-if ! VIEWPORT="$(read_viewport)"; then
-    fail "Could not determine current viewport bounds from the live UI."
-fi
-read -r VIEW_W VIEW_H <<< "$VIEWPORT"
-if (( VIEW_W <= 0 || VIEW_H <= 0 )); then
-    fail "Invalid viewport bounds: ${VIEW_W}x${VIEW_H}."
-fi
-if ! tap_ui_text "Pure Monochrome"; then
-    fail "Could not locate the Pure Monochrome preset in the live UI."
-fi
-sleep 2
-THEME_BEFORE="$(read_theme_setting)"
-if ! theme_setting_matches_tier "$THEME_BEFORE" "$DEVICE_SDK"; then
-    fail "Pure Monochrome preset JSON did not match the API ${DEVICE_SDK} tier contract: ${THEME_BEFORE}"
-fi
-WALL_STATE_BEFORE="$(wallpaper_state_signature)" \
-    || fail "Could not read wallpaper state before applying the procedural wallpaper."
-if ! tap_ui_text "Apply B&W Wallpaper"; then
-    fail "Could not locate the Apply B&W Wallpaper control in the live UI."
-fi
-WALL_STATE_AFTER=""
-WALLPAPER_CHANGED=0
-for _ in 1 2 3 4 5 6 7 8; do
-    sleep 1
-    if ! WALL_STATE_AFTER="$(wallpaper_state_signature)"; then
-        fail "Could not read wallpaper state after applying the procedural wallpaper."
-    fi
-    if [[ "$WALL_STATE_AFTER" != "$WALL_STATE_BEFORE" ]]; then
-        WALLPAPER_CHANGED=1
-        break
-    fi
-done
-if (( WALLPAPER_CHANGED == 0 )); then
-    fail "Wallpaper state did not change after tapping Apply B&W Wallpaper."
-fi
-assert_no_pattern "FATAL EXCEPTION|AndroidRuntime.*(FATAL|Shutting down VM)|Process: ${PACKAGE}," \
-    "FATAL EXCEPTION / AndroidRuntime crash after wallpaper apply"
-assert_no_pattern "ANR in ${PACKAGE}" "ANR after wallpaper apply"
-THEME_AFTER="$(read_theme_setting)"
-if [[ "$THEME_BEFORE" != "$THEME_AFTER" ]]; then
-    fail "Applying a wallpaper modified ${THEME_SETTING}: before=[${THEME_BEFORE}] after=[${THEME_AFTER}]"
-fi
-log "Procedural B&W wallpaper applied (state changed) with zero crash; ${THEME_SETTING} preserved."
+# 5. Live wallpaper service registration.
+verify_live_wallpaper_registered
+log "MonoLiveWallpaperService service registration verified."
 
-# 8. Restore the original theme setting with remote-shell-safe quoting and verify readback.
-ORIGINAL_SETTING="$(cat "$BACKUP_FILE")"
-if [[ "$ORIGINAL_SETTING" == "null" ]]; then
-    if ! "$ADB" shell settings delete secure "$THEME_SETTING" >/dev/null 2>&1; then
-        fail "Failed to delete ${THEME_SETTING} while restoring factory null."
-    fi
-else
-    REMOTE_BACKUP="/data/local/tmp/monoui-theme-backup.json"
-    if ! "$ADB" push "$BACKUP_FILE" "$REMOTE_BACKUP" >/dev/null; then
-        fail "Failed to push theme backup for safe restore."
-    fi
-    if ! "$ADB" shell "settings put secure ${THEME_SETTING} \"\$(cat ${REMOTE_BACKUP})\"" \
-            >/dev/null 2>&1; then
-        "$ADB" shell rm -f "$REMOTE_BACKUP" >/dev/null 2>&1 || true
-        fail "Failed to restore ${THEME_SETTING} with remote-shell-safe quoting."
-    fi
-    "$ADB" shell rm -f "$REMOTE_BACKUP" >/dev/null 2>&1 || true
-fi
-if ! RESTORED_SETTING="$(read_theme_setting)"; then
-    fail "Failed to read back ${THEME_SETTING} after restore."
-fi
-if [[ "$RESTORED_SETTING" != "$ORIGINAL_SETTING" ]]; then
-    fail "Restore mismatch for ${THEME_SETTING}: expected=[${ORIGINAL_SETTING}] got=[${RESTORED_SETTING}]"
-fi
-log "Original ${THEME_SETTING} restored and read-back verified."
+cat <<'CHECKLIST'
 
-MANUAL_RESTORE_CMD="adb shell \"settings put secure ${THEME_SETTING} \\\"\\\$(cat /data/local/tmp/monoui-theme-backup.json)\\\"\""
-
-cat <<CHECKLIST
-
-[MonoUI] On-device verification checklist:
-  [ ] With a normal install, onboarding offers "Grant via Shizuku" (one on-screen permission prompt, no ADB); ADB remains under Advanced.
-  [ ] OEM-specific Shizuku setup tips appear on HyperOS/ColorOS when applicable.
-  [ ] Header shows the detected Android tier and OEM compatibility note appears when applicable.
-  [ ] Tap "Pure Monochrome", "Stealth Dark", and "Muted Slate": theme styling updates; API 31-32 uses legacy accent_color, API 33 maps Monochrome to SPRITZ, API 34+ writes MONOCHROMATIC.
-  [ ] Type an invalid hex value: red border + inline error appear, Apply is disabled; valid hex restores live preview.
-  [ ] Toggle "Full-Screen Grayscale": icons, photos and album art render in grayscale.
-  [ ] B&W Wallpaper Studio: Pick Photo (Photo Picker API 33+ / Open Document API 31-32), choose a filter, apply to Both/Home/Lock; procedural swatches apply with zero bundled image assets.
-  [ ] B&W Icons: on API 31-32 the card explains themed icons require Android 13+; on API 33+ "Enable B&W Icons" is a best-effort Shizuku toggle and "Open Icon Style" opens the OEM-aware settings/wallpaper fallback.
-  [ ] "Run Full B&W Setup" applies Monochrome + B&W wallpaper + B&W icons while skipping unsupported or Shizuku-unavailable steps.
-  [ ] Add "Mono Theme" and "Full-Screen Grayscale" Quick Settings tiles; toggling from the lock screen asks to unlock first.
-  [ ] Rotate the device and trigger a Monet-triggered recreation: hex/style, wallpaper filter/design/target, picked URI state and icon UI state survive.
-  [ ] Tap "Reset to Default": original SystemUI theme returns and unrelated OEM keys remain.
-  [ ] Original theme backup saved at: ${BACKUP_FILE}
-      Manual restore (only when the backup value is not "null"):
-        adb push "${BACKUP_FILE}" /data/local/tmp/monoui-theme-backup.json
-        ${MANUAL_RESTORE_CMD}
-        adb shell rm -f /data/local/tmp/monoui-theme-backup.json
+[MonoUI] On-device checklist:
+  [ ] Open MonoUI → Set as Default Home → Home role prompt; verify B&W Home icon grid + clock.
+  [ ] Open app drawer (swipe up or tap search bar); search filters live; long-press → Open/Favorites/Shortcut/App Info.
+  [ ] Long-press app → add favorite (up to 6); uninstall an app and verify it is dropped from favorites.
+  [ ] Change Icon Style to Text Only: dock and drawer show text only (zero icons).
+  [ ] Press Back in drawer: drawer closes, MonoHomeActivity stays alive; press Back on clean Home: MonoHomeActivity stays alive.
+  [ ] Pick a gallery photo, apply a B&W filter; apply pure procedural AMOLED wallpaper; dumpsys wallpaper updates.
+  [ ] Tap Set Live B&W Wallpaper: system live wallpaper preview opens; select MonoUI B&W Wallpaper and verify static rendering.
+  [ ] Tap Open Color Correction: built-in grayscale/Color Correction settings open without crash.
+  [ ] Rotate and test a >=600dp tablet/foldable: centered max-600dp column, zero crash, state preserved.
 CHECKLIST

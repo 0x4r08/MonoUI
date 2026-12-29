@@ -8,6 +8,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -112,6 +113,7 @@ public final class UiFactory {
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
+        button.setMinimumWidth(dp(context, TOUCH_TARGET_DP));
         button.setPadding(dp(context, 12f), dp(context, 12f), dp(context, 12f), dp(context, 12f));
         button.setStateListAnimator(null);
         return button;
@@ -144,6 +146,7 @@ public final class UiFactory {
         chip.setText(text);
         chip.setGravity(Gravity.CENTER);
         chip.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
+        chip.setMinimumWidth(dp(context, TOUCH_TARGET_DP));
         chip.setPadding(dp(context, 16f), dp(context, 10f), dp(context, 16f), dp(context, 10f));
         chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(context, 13f));
@@ -201,5 +204,34 @@ public final class UiFactory {
         seekBar.setThumbTintList(ColorStateList.valueOf(accent));
         seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(COLOR_PROGRESS_BG));
         seekBar.setMinimumHeight(dp(seekBar.getContext(), TOUCH_TARGET_DP));
+    }
+
+    /**
+     * Additive vertical AMOLED card container with consistent padding and border.
+     */
+    public static LinearLayout card(Context context) {
+        LinearLayout card = new LinearLayout(context);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(surfaceCard(context));
+        int padding = dp(context, 16f);
+        card.setPadding(padding, padding, padding, padding);
+        return card;
+    }
+
+    /**
+     * Additive subtle rounded action pill with a guaranteed 48dp touch target.
+     */
+    public static TextView actionPill(Context context, String label) {
+        TextView pill = chip(context, label);
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
+        pill.setMinimumWidth(dp(context, TOUCH_TARGET_DP));
+        pill.setPadding(dp(context, 14f), dp(context, 8f), dp(context, 14f), dp(context, 8f));
+        pill.setBackground(roundedStroke(
+            context, 0xCC111111, 0xFF3A3A3A, CARD_STROKE_DP, 20f));
+        pill.setTextColor(COLOR_TEXT);
+        pill.setClickable(true);
+        pill.setFocusable(true);
+        return pill;
     }
 }

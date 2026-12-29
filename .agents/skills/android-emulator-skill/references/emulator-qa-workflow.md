@@ -13,12 +13,14 @@ JDK 17 installation before Gradle:
 export JAVA_HOME="$HOME/.local/opt/jdk17"
 export PATH="$JAVA_HOME/bin:$PATH"
 java -version                # must report 17.x
-./gradlew testDebugUnitTest lintRelease assembleRelease
+./gradlew testDebugUnitTest lintRelease assembleRelease bundleRelease
 ```
 
-Expected baseline: 102 unit tests pass (44-test v1.1 floor preserved), lint
-report has 0 errors and 0 warnings, and
-`app/build/outputs/apk/release/app-release.apk` is 143056 bytes at v1.2.0.
+Expected v1.3.0 baseline: 75 unit tests pass across six suites with 0 skipped
+(historical 44-test v1.1 floor exceeded), lint report has 0 errors and 0
+warnings, the release APK is strictly below 180000 bytes, and
+`bundleRelease` produces the release AAB under
+`app/build/outputs/bundle/release/app-release.aab`.
 
 Install the release APK on a device with:
 
@@ -66,15 +68,16 @@ adb shell rm -f /sdcard/monoui-window.xml
 `screen_mapper.py` wraps this dump and parses interactive nodes. `navigator.py`
 finds nodes by text/resource-id/class and emits `input tap` / `input text`.
 MonoUI has no XML resource layouts, so most nodes expose `text` and `class`
-rather than `resource-id`. Prefer visible text such as `Grant via Shizuku`,
-`Apply Theme`, `Pure Monochrome`, or `Reset to Default`.
+rather than `resource-id`. Prefer visible text discovered from the dump (for
+example `Wallpaper`, `Launcher`, `Open Icon Style`, or settings actions) rather
+than hardcoding stale v1.2 labels.
 
 ## 5. Foldable and tablet layout checks
 
-Live v1.2.0 MonoUI presents a centered column capped at 600dp wide on
+Live v1.3.0 MonoUI presents a centered column capped at 600dp wide on
 tablets/foldables (>= 600dp width) and remains usable on phones via
 `UiFactory.cappedContentWidth`, used by both `MainActivity` and
-`OnboardingView`. Compute width in dp as `pixels / (density / 160)`.
+`MonoHomeActivity`. Compute width in dp as `pixels / (density / 160)`.
 
 ```bash
 SERIAL=emulator-5554
@@ -94,9 +97,10 @@ adb -s "$SERIAL" shell wm size reset
 adb -s "$SERIAL" shell wm density reset
 ```
 
-Configuration changes from `wm size`/`wm density` recreate `MainActivity`; verify
-the editor hex/style and wallpaper/icon UI state survive recreation through
-`onSaveInstanceState`/`onRestoreInstanceState` and the preview does not reset.
+Configuration changes from `wm size`/`wm density` recreate the foreground
+Activity; verify wallpaper/icon/launcher UI state survives recreation through
+`onSaveInstanceState`/`onRestoreInstanceState` and the preview/drawer does not
+reset.
 Assert the content column width is capped at 600dp and horizontally centered
 from the UI hierarchy bounds on both 640dp and 1280dp wide profiles; also check
 phone profile 1080x2400 at density 420 keeps the full available width with
@@ -115,17 +119,16 @@ adb logcat -d -b crash -v threadtime > /tmp/monoui-qa/crash.txt
 adb logcat -d -v threadtime | grep -E 'SecurityException|Permission Denial' || true
 ```
 
-After `adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS`
-and relaunch, expect zero `SecurityException` and zero `FATAL EXCEPTION` lines.
+Expect zero `SecurityException` and zero `FATAL EXCEPTION` lines on the
+permission-less cold launch; Play-safe v1.3.0 declares only install-time
+`SET_WALLPAPER` and has no runtime permission grant or Shizuku step to run.
 The repository's device-agnostic `scripts/verify_device.sh` prints device
-manufacturer/model/API (asserts API >= 31), backs up the current theme setting
-to `/tmp/monoui-qa/backup_theme.txt`, verifies SET_WALLPAPER and revokes/verifies
-WRITE_SECURE_SETTINGS absence for the permission-less cold launch, verifies the
-grant/relaunch logs fail-closed, applies Pure Monochrome and a procedural B&W
-wallpaper through the live UI checking tier keys, wallpaper state change, and
-theme preservation, then restores the backup with remote-shell-safe quoting and
-read-back verification. `scripts/verify_device.sh --self-test` runs offline
-fixtures without a device.
+manufacturer/model/API (asserts API >= 31), verifies only install-time
+`SET_WALLPAPER` and forbidden-permission absence, cold launches `MainActivity`
+and `MonoHomeActivity`, confirms the live wallpaper service is resolvable,
+runs fail-closed crash/ANR/SecurityException checks, and prints the on-device
+checklist. `scripts/verify_device.sh --self-test` runs offline permission-dump
+and API fixtures without a device.
 
 ## 7. Cleanup checklist
 

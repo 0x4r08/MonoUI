@@ -1,6 +1,6 @@
 ---
 name: installing-and-managing-apps
-description: "Use this skill to install, inspect, reset, and manage Android apps via `adb install` and `pm`: `-r`, `-d`, `-t`, `-g`, `adb install-multiple`, `pm clear`, `pm grant`, `pm revoke`, and `pm list packages`. Use for MonoUI release APK installs, `WRITE_SECURE_SETTINGS` grants or revocations, and hermetic app-data resets; Do NOT use for UI input or gesture automation, logcat capture, or editing app code."
+description: "Use this skill to install, inspect, reset, and manage Android apps via `adb install` and `pm`: `-r`, `-d`, `-t`, `-g`, `adb install-multiple`, `pm clear`, `pm list packages`, `pm grant`/`pm revoke` for apps with runtime permissions, and package inspection. Use for Play-safe MonoUI v1.3.0 release APK/AAB installs, SET_WALLPAPER-only permission inspection, and hermetic monoui_prefs resets; Do NOT use for UI input or gesture automation, logcat capture, or editing app code."
 ---
 
 # Installing and Managing Apps (skydoves upstream, adapted)
@@ -15,8 +15,11 @@ Provenance and license are in `../EXTERNAL_SOURCES.md`; detailed tables are in
 adb get-state   # must print: device
 ```
 
-The APK must be signed. MonoUI release builds are signed with the debug keystore
-by `app/build.gradle.kts`, so reinstall with `-r` after `./gradlew assembleRelease`.
+The APK must be signed. MonoUI release builds resolve external signing material
+first and otherwise fall back to the debug keystore, so reinstall with `-r`
+after `./gradlew assembleRelease`. For Play delivery build
+`./gradlew bundleRelease`; upload the resulting AAB, while `adb install` uses
+the release APK.
 
 ## 1. Install MonoUI
 
@@ -28,19 +31,23 @@ adb install-multiple -r base.apk split_arm64.apk # split APK set
 ```
 
 Always pass `-r` in repeatable CI runs; without it `INSTALL_FAILED_ALREADY_EXISTS`.
-`-g` grants runtime permissions, but MonoUI's `WRITE_SECURE_SETTINGS` is a
-protected permission granted only via Shizuku or `pm grant`.
+`-g` grants runtime permissions for apps that declare them. MonoUI v1.3.0 is
+Play-safe and declares only the install-time `SET_WALLPAPER` permission, so it
+has no runtime permission dialog and needs no ADB permission grants.
 
-## 2. Grant or revoke MonoUI's protected permission
+## 2. Inspect MonoUI permissions (no grants)
 
 ```bash
-adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS
-adb shell pm revoke com.monoui.app android.permission.WRITE_SECURE_SETTINGS
-adb shell dumpsys package com.monoui.app | grep -A2 WRITE_SECURE_SETTINGS
+adb shell dumpsys package com.monoui.app | grep -A4 "requested permissions"
+adb shell dumpsys package com.monoui.app | grep -A2 SET_WALLPAPER
 ```
 
-This matches the ADB fallback in `OnboardingView.ADB_COMMAND` and
-`scripts/verify_device.sh`. During normal use prefer the on-device Shizuku flow.
+A healthy v1.3.0 install lists only `android.permission.SET_WALLPAPER`.
+There is no Shizuku service, no privileged settings permission, and no ADB
+permission grant step. For generic apps that do declare runtime permissions,
+`adb shell pm grant PKG PERMISSION` and `adb shell pm revoke PKG PERMISSION` are
+the standard host-side tools; for MonoUI v1.3.0 they are unnecessary and must
+not be used as a QA workaround.
 
 ## 3. Reset state correctly
 
@@ -50,9 +57,10 @@ This matches the ADB fallback in `OnboardingView.ADB_COMMAND` and
 | `adb shell pm clear com.monoui.app` | Yes | Wiped |
 | `adb shell cmd activity stop-app com.monoui.app` | Yes | Preserved |
 
-`pm clear` wipes MonoUI's `monoui_prefs` SharedPreferences, including the immutable
-first-run backup and last-applied preset. Use it only for deliberate clean-room
-tests; prefer `am force-stop` when you want a cold launch with state intact.
+`pm clear` wipes MonoUI's `monoui_prefs` SharedPreferences, including favorites,
+icon style, wallpaper filter/style/target/mode, live color seed, and saved
+photo URI state. Use it only for deliberate clean-room tests; prefer
+`am force-stop` when you want a cold launch with state intact.
 
 ## 4. Inspect installed packages
 
@@ -93,37 +101,34 @@ adb shell pm uninstall --user 0 com.monoui.app
 Platform Tools 23+ treats `adb shell` arguments like `ssh(1)`: quote twice when
 passing spaces or metacharacters. Example: `adb shell setprop key "'two words'"`.
 
-## 8. Deterministic MonoUI QA sequence
+## 8. Deterministic MonoUI v1.3.0 QA sequence
 
 ```bash
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb shell am force-stop com.monoui.app
 adb shell am start -W -n com.monoui.app/.MainActivity
 adb logcat -c                                        # clear before next step
-adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS
-adb shell am start -S -W -n com.monoui.app/.MainActivity
+adb shell am force-stop com.monoui.app
+adb shell am start -W -n com.monoui.app/.MonoHomeActivity
 ```
 
-`scripts/verify_device.sh` is device-agnostic and automates the full QA flow:
-it prints the device manufacturer/model/API and asserts API >= 31, backs up the
-current `theme_customization_overlay_packages` value into
-`/tmp/monoui-qa/backup_theme.txt`, verifies install-time `SET_WALLPAPER` and
-forbidden-permission absence, revokes and verifies `WRITE_SECURE_SETTINGS`
-absence before the permission-less cold launch, grants and verifies the
-permission for the relaunch, runs fail-closed logcat crash/ANR/SecurityException
-checks, exercises Pure Monochrome and procedural B&W wallpaper apply through the
-live UI (asserting API-tier theme keys, `dumpsys wallpaper` state change, and
-theme preservation), restores the original theme backup with remote-shell-safe
-quoting plus read-back verification, and prints the on-device checklist. Its
-`--self-test` mode runs offline large-dump and tier-assertion fixtures without a
-device.
+`scripts/verify_device.sh` is device-agnostic and Play-safe v1.3.0:
+it prints the device manufacturer/model/API and asserts API >= 31, verifies
+only install-time `SET_WALLPAPER` permission and forbidden-permission absence,
+confirms there is no Shizuku and no ADB permission grants, cold launches
+`MainActivity` and `MonoHomeActivity`, verifies the live wallpaper service is
+resolvable, runs fail-closed logcat crash/ANR/SecurityException checks, and
+prints the on-device checklist. Its `--self-test` mode runs offline
+permission-dump and API fixtures without a device.
 
 ## Mandatory rules
 
 - MUST pass `-r` on reinstall; MUST use `install-multiple` for split APKs.
-- MUST use `pm clear` only when a full data wipe is intended.
-- MUST preserve MonoUI's first-run backup by preferring `am force-stop` for cold launches.
-- MUST verify the grant with `dumpsys package` or the app's onboarding state.
+- MUST use `pm clear` only when a full data wipe of `monoui_prefs` is intended.
+- MUST preserve local MonoUI state by preferring `am force-stop` for cold launches.
+- MUST verify MonoUI permissions with `dumpsys package`; only install-time
+  `SET_WALLPAPER` is expected, and no permission grants or Shizuku setup are allowed.
+- MUST NOT expect runtime permission dialogs or claim privileged permission grants.
 
 ## References
 

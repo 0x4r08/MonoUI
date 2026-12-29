@@ -6,16 +6,19 @@ ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
 
 APK=""
 ROOT_OVERRIDE=""
-MAX_BYTES=200000
-FORBIDDEN_DEP_REGEX='androidx\.appcompat|androidx\.activity|androidx\.exifinterface|com\.google\.android\.material|kotlin-stdlib|com\.github\.bumptech\.glide|io\.coil-kt|coil-kt|coil3|com\.google\.code\.gson|(^|[^[:alnum:]_.-])(glide|coil|gson)([^[:alnum:]_.-]|$)'
+MAX_BYTES=180000
+FORBIDDEN_DEP_REGEX='androidx\.appcompat|androidx\.activity|androidx\.exifinterface|com\.google\.android\.material|kotlin-stdlib|com\.github\.bumptech\.glide|io\.coil-kt|coil-kt|coil3|com\.google\.code\.gson|(^|[^[:alnum:]_.-])(glide|coil|gson)([^[:alnum:]_.-]|$)|shizuku|rikka'
+GRADLE_DEP_REGEX='(^|[^A-Za-z0-9_])(implementation|api|compileOnly|runtimeOnly)([[:space:]]*\(|[[:space:]]+["'"'"'])'
+RUNTIME_DEP_LINE_REGEX='^[[:space:]]*([|+\\]-+[[:space:]]+[^[:space:]]+|---[[:space:]]+[^[:space:]]+|[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[^[:space:]]+)'
 
 usage() {
     cat <<'USAGE'
 Usage: check_apk_budget.sh [--apk PATH] [--max-bytes N] [--root DIR]
 
-Checks the MonoUI release APK byte budget, bundled image/Kotlin entries,
-forbidden res/layout directories or symlinks, and forbidden Gradle runtime
-dependencies. Exit 0 only when every check passes.
+Checks the MonoUI v1.3.0 release APK byte budget (default 180000 bytes, strictly
+less), zero bundled raster/Kotlin/layout entries, forbidden res/layout
+directories or symlinks, and zero Gradle runtime dependencies. Exit 0 only when
+every check passes.
 USAGE
 }
 
@@ -188,11 +191,11 @@ else
         record_failure "unzip failed to list APK entries: $(tr '\n' ' ' < "${TMP_DIR}/unzip_err")"
     else
         bad_entries="$(
-            grep -Ei '(^|/)(res/drawable[^/]*|assets)/.*\.(png|jpg|jpeg|webp)$|(^|/)kotlin/|\.kotlin_module$' \
+            grep -Ei '(^|/)res/layout[^/]*/|(^|/)kotlin/|\.kotlin_module$|\.(png|jpe?g|webp)$' \
                 "${TMP_DIR}/apk_entries" || true
         )"
         if [[ -n "$bad_entries" ]]; then
-            record_failure "APK contains forbidden bundled image or Kotlin entries:"
+            record_failure "APK contains forbidden bundled raster, Kotlin, or res/layout entries:"
             while IFS= read -r entry; do
                 [[ -n "$entry" ]] && printf '  %s\n' "$entry" >&2
             done <<< "$bad_entries"
@@ -217,6 +220,26 @@ if (( layout_found )); then
     record_failure "A res/layout directory or symlink exists in the repository (outside .git and build outputs)"
 fi
 
+GRADLE_STATIC_BAD=0
+FORBIDDEN_DEPS=0
+gradle_file="${ROOT_DIR}/app/build.gradle.kts"
+if [[ -f "$gradle_file" ]]; then
+    if ! command -v sed >/dev/null 2>&1; then
+        record_failure "sed is required to audit app/build.gradle.kts dependencies"
+    else
+        gradle_bad="$(
+            sed -E 's://.*$::' "$gradle_file" \
+                | grep -En -- "$GRADLE_DEP_REGEX" || true
+        )"
+        if [[ -n "$gradle_bad" ]]; then
+            GRADLE_STATIC_BAD="$(printf '%s\n' "$gradle_bad" | wc -l | tr -d '[:space:]')"
+            FORBIDDEN_DEPS="$GRADLE_STATIC_BAD"
+            record_failure "Forbidden runtime dependency declaration in app/build.gradle.kts:"
+            printf '%s\n' "$gradle_bad" >&2
+        fi
+    fi
+fi
+
 JDK_HOME="$(find_jdk17 || true)"
 if [[ -z "$JDK_HOME" ]]; then
     record_failure "JDK 17+ not found. Set JAVA_HOME to a JDK 17+ installation or install one at \$HOME/.local/opt/jdk17 or /usr/lib/jvm/java-17-openjdk."
@@ -235,10 +258,20 @@ else
         record_failure "Gradle dependency query failed (exit ${gradle_status})"
         tail -n 20 "$deps_file" >&2 || true
     else
-        FORBIDDEN_DEPS="$(grep -Ec -- "$FORBIDDEN_DEP_REGEX" "$deps_file" || true)"
+        deps_bad_count="$(grep -Ec -- "$FORBIDDEN_DEP_REGEX" "$deps_file" || true)"
+        deps_tree_count="$(grep -Ec -- "$RUNTIME_DEP_LINE_REGEX" "$deps_file" || true)"
+        FORBIDDEN_DEPS=$((deps_bad_count + deps_tree_count + GRADLE_STATIC_BAD))
         if (( FORBIDDEN_DEPS > 0 )); then
-            record_failure "Forbidden dependency artifacts found in releaseRuntimeClasspath:"
+            record_failure "Unexpected runtime dependency artifacts in releaseRuntimeClasspath (zero runtime dependencies required):"
             grep -En -- "$FORBIDDEN_DEP_REGEX" "$deps_file" >&2 || true
+            grep -En -- "$RUNTIME_DEP_LINE_REGEX" "$deps_file" >&2 || true
+            if [[ -n "${gradle_bad:-}" ]]; then
+                printf '%s\n' "$gradle_bad" >&2
+            fi
+        fi
+        if (( deps_tree_count == 0 )) && ! grep -q 'No dependencies' "$deps_file"; then
+            FORBIDDEN_DEPS=$((FORBIDDEN_DEPS + 1))
+            record_failure "releaseRuntimeClasspath output did not report 'No dependencies' and listed no parseable dependency tree (fail closed)"
         fi
     fi
 fi

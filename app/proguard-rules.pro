@@ -38,6 +38,7 @@
 
 # MonoLiveWallpaperService: wallpaper engine lifecycle callbacks.
 -keep class com.monoui.app.wallpaper.MonoLiveWallpaperService { *; }
+-keep class com.monoui.app.wallpaper.MonoLiveWallpaperService$Engine { *; }
 -keepclassmembers class com.monoui.app.wallpaper.MonoLiveWallpaperService {
     public void onCreate();
     public void onDestroy();

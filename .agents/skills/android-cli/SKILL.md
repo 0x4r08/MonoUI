@@ -12,7 +12,7 @@ license are recorded in `../EXTERNAL_SOURCES.md`; command details live in
 ## Safety boundary
 
 - Never use `android create` or `android build` to overwrite the live MonoUI
-  project. Build MonoUI with `./gradlew testDebugUnitTest lintRelease assembleRelease`.
+  project. Build MonoUI with `./gradlew testDebugUnitTest lintRelease assembleRelease bundleRelease`.
 - Never let this skill modify `app/src/main/**` or `app/build.gradle.kts`. It is an
   inspection, emulator, and QA tool.
 - Keep generated screenshots and journey reports outside the repo (use `/tmp/monoui-qa`).
@@ -68,11 +68,12 @@ Tap or swipe using `bounds`/`center` values from `android layout`:
 ```bash
 adb shell input tap 540 1200
 adb shell input swipe 540 1600 540 600 500
-adb shell input text 'Pure%sMonochrome'
+adb shell input text 'MonoUI'
 ```
 
-MonoUI package is `com.monoui.app`; launcher component is
-`com.monoui.app/.MainActivity`. For foldable/tablet width checks use
+MonoUI package is `com.monoui.app`; studio hub component is
+`com.monoui.app/.MainActivity` and the B&W HOME launcher is
+`com.monoui.app/.MonoHomeActivity`. For foldable/tablet width checks use
 `injecting-input-and-state` (`wm size` / `wm density`).
 
 ## 5. Run APKs and emulators

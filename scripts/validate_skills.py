@@ -20,7 +20,7 @@ SKILLS_DIR = ROOT / ".agents" / "skills"
 CUSTOM_SKILLS = (
     "monoui-zero-bloat-java",
     "android-monet-oem-compat",
-    "shizuku-ipc-hardening",
+    "play-store-zero-priv-security",
     "android-bitmap-wallpaper",
     "adversarial-android-review",
 )
@@ -41,8 +41,28 @@ ROUTING_CASES = [
         "all",
     ),
     (
-        "Add setThemedIcons to Shizuku UserService",
-        {"shizuku-ipc-hardening"},
+        "Render live wallpaper color seeds with WallpaperColors hints",
+        {"android-bitmap-wallpaper"},
+        "all",
+    ),
+    (
+        "Implement off-main icon grayscale renderer with LruCache and no recycle crash",
+        {"android-bitmap-wallpaper", "monoui-zero-bloat-java"},
+        "all",
+    ),
+    (
+        "Build B&W home launcher with Text Only icons and favorites",
+        {"monoui-zero-bloat-java"},
+        "all",
+    ),
+    (
+        "Audit Play Store zero-privilege permissions and UPI safety",
+        {"play-store-zero-priv-security"},
+        "all",
+    ),
+    (
+        "Inspect merged APK permissions for extra INTERNET permission",
+        {"play-store-zero-priv-security"},
         "all",
     ),
     (
@@ -51,12 +71,17 @@ ROUTING_CASES = [
         "all",
     ),
     (
-        "Check if APK size or dependencies regressed",
+        "Fix MainActivity rotation crash when applying Monet theme",
+        {"monoui-zero-bloat-java", "android-monet-oem-compat"},
+        "all",
+    ),
+    (
+        "Check if APK size, AAB, or dependencies regressed",
         {"monoui-zero-bloat-java"},
         "all",
     ),
     (
-        "Run hostile pre-release review before tagging v1.2.0",
+        "Run hostile pre-release review before tagging v1.3.0",
         {"adversarial-android-review"},
         "all",
     ),
@@ -64,16 +89,6 @@ ROUTING_CASES = [
         "Test foldable layout on API 36 emulator via ADB",
         {"injecting-input-and-state", "android-emulator-skill"},
         "any",
-    ),
-    (
-        "Fix MainActivity rotation crash when applying Monet theme",
-        {"monoui-zero-bloat-java", "android-monet-oem-compat"},
-        "all",
-    ),
-    (
-        "Why did content update return exit 0 but icons didn't change?",
-        {"shizuku-ipc-hardening"},
-        "all",
     ),
     (
         "Decode 108MP photo without OOM or HARDWARE bitmap crash",
@@ -85,6 +100,11 @@ ROUTING_CASES = [
         {"monoui-zero-bloat-java"},
         "all",
     ),
+    (
+        "Tune Rec.601 ColorMatrix luminance recipe for gallery decode",
+        {"android-bitmap-wallpaper"},
+        "all",
+    ),
 ]
 
 NEGATIVE_ROUTING_CASES = [
@@ -94,8 +114,13 @@ NEGATIVE_ROUTING_CASES = [
         {"android-cli"},
     ),
     (
-        "Fix Shizuku IPC internals",
-        "shizuku-ipc-hardening",
+        "Audit Play Store merged permissions without Shizuku",
+        "play-store-zero-priv-security",
+        {"monoui-zero-bloat-java"},
+    ),
+    (
+        "Fix Samsung One UI color overlay quirk",
+        "android-monet-oem-compat",
         {"monoui-zero-bloat-java"},
     ),
 ]
@@ -918,17 +943,69 @@ def stale_docs_guard_problems(skills_dir: Path, root: Path):
             except ValueError:
                 label = path
             issues.append(f"missing/unreadable required doc {label}: {exc}")
-    if len(guarded_text) == len(guarded_docs) and not all(
-        "four managed color keys" in text.lower() for text in guarded_text.values()
-    ):
-        issues.append("missing four managed color keys wording")
+    for path, text in guarded_text.items():
+        try:
+            label = path.relative_to(root)
+        except ValueError:
+            label = path
+        lowered = text.lower()
+        if "180000" not in text:
+            issues.append(f"{label}: missing 180000 byte ceiling baseline")
+        if "zero runtime dependencies" not in lowered:
+            issues.append(f"{label}: missing zero runtime dependencies baseline")
     stale_regexes = [
+        re.compile(r"\blive v1\.2\.0\b", re.IGNORECASE),
+        re.compile(r"^# MonoUI v1\.2\.0\b", re.IGNORECASE | re.MULTILINE),
+        re.compile(r"\bMonoUI v1\.2\.0\b", re.IGNORECASE),
+        re.compile(r"Runtime dependencies are frozen to exactly", re.IGNORECASE),
+        re.compile(r"runtime dependencies[^\n]{0,80}dev\.rikka\.shizuku", re.IGNORECASE),
+        re.compile(r"dev\.rikka\.shizuku:(?:api|provider):13\.1\.5", re.IGNORECASE),
+        re.compile(r"\bfour managed color keys\b", re.IGNORECASE),
         re.compile(r"\bthree (?:managed )?color keys\b", re.IGNORECASE),
         re.compile(r"\bremoves? the three\b", re.IGNORECASE),
-        re.compile(r"backup_moto_theme\.txt", re.IGNORECASE),
+        re.compile(r"backup_moto_theme\.txt|backup_theme\.txt", re.IGNORECASE),
         re.compile(r"never executes the restore", re.IGNORECASE),
         re.compile(r"current hardening gap", re.IGNORECASE),
         re.compile(r"planned v1\.2\.0[^\n]*not present", re.IGNORECASE),
+        re.compile(r"\bThemeJsonMerger\b"),
+        re.compile(r"\bTileService\b"),
+        re.compile(r"\bShizukuGranter\b|\bShizukuGrantService\b"),
+        re.compile(
+            r"\b(?:live|restored|intact|keeps?|restores?|handles?|binds?)\b"
+            r"[^\n]{0,40}\bShizukuGrant\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\bShizukuGrant\b[^\n]{0,50}"
+            r"\b(?:live|restored|intact|remains?|handles?|binds?)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(r"\b200000\b|\b200,000\b|\b200 KB\b|\b200KB\b", re.IGNORECASE),
+        re.compile(r"\b102\b[^\n]{0,30}\b(?:unit )?tests?\b", re.IGNORECASE),
+        re.compile(r"moe\.shizuku\.privileged\.api", re.IGNORECASE),
+        re.compile(r"\bShizuku IPC\b", re.IGNORECASE),
+        re.compile(r"\bShizuku AIDL\b", re.IGNORECASE),
+        re.compile(r"\bShizuku UserService\b", re.IGNORECASE),
+        re.compile(r"\bGrant via Shizuku\b", re.IGNORECASE),
+        re.compile(r"\bvia Shizuku\b", re.IGNORECASE),
+        re.compile(r"\bprefer the on-device Shizuku\b", re.IGNORECASE),
+        re.compile(r"\bShizuku plus ADB\b", re.IGNORECASE),
+        re.compile(r"\bShizuku works\b", re.IGNORECASE),
+        re.compile(r"\bShizuku stopped\b", re.IGNORECASE),
+        re.compile(r"\buses\b[^\n]{0,12}\bShizuku\b", re.IGNORECASE),
+        re.compile(r"\binstall\b[^\n]{0,12}\bShizuku\b", re.IGNORECASE),
+        re.compile(r"\bOpen Shizuku\b", re.IGNORECASE),
+        re.compile(
+            r"\bWRITE_SECURE_SETTINGS\b[^\n]{0,80}"
+            r"\b(?:is a protected permission|granted by|granted only|"
+            r"writes the|writes|revokes|revoke)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:requests?|grants?|revokes?|needs?)\b[^\n]{0,50}"
+            r"\bWRITE_SECURE_SETTINGS\b",
+            re.IGNORECASE,
+        ),
     ]
     scan_paths = sorted(skills_dir.rglob("*.md")) + [
         root / "README.md",
@@ -991,37 +1068,44 @@ def run_documentation_contracts(report: Report) -> None:
             SKILLS_DIR / "installing-and-managing-apps" / "SKILL.md"
         )
     except OSError as exc:
-        report.fail("installing SKILL backup docs", str(exc))
+        report.fail("installing SKILL Play-safe docs", str(exc))
     else:
         normalized_install = " ".join(install_text.lower().split())
-        backup_ok = (
-            "backup_theme.txt" in install_text
-            and "/tmp/monoui-qa/backup_theme.txt" in install_text
+        play_safe_ok = (
+            "play-safe v1.3.0" in normalized_install
+            and "no shizuku" in normalized_install
+            and "no adb permission grants" in normalized_install
+            and "set_wallpaper" in normalized_install
+            and "mainactivity" in normalized_install
+            and "monohomeactivity" in normalized_install
+            and "live wallpaper" in normalized_install
+            and "monoui_prefs" in normalized_install
             and "device-agnostic" in normalized_install
-            and "restores the original theme backup" in normalized_install
-            and "remote-shell-safe quoting" in normalized_install
-            and "read-back verification" in normalized_install
+            and "cold launch" in normalized_install
             and "--self-test" in normalized_install
+            and "write_secure_settings" not in normalized_install
+            and "theme_customization_overlay_packages" not in normalized_install
+            and "backup_theme.txt" not in normalized_install
             and "backup_moto_theme.txt" not in normalized_install
             and "never executes the restore" not in normalized_install
         )
-        if backup_ok:
+        if play_safe_ok:
             report.ok(
-                "installing SKILL backup docs",
-                "describes device-agnostic backup, safe restore/read-back, self-test",
+                "installing SKILL Play-safe docs",
+                "describes device-agnostic v1.3.0 permission checks, cold launches, self-test; no privileged/theme backup claims",
             )
         else:
             report.fail(
-                "installing SKILL backup docs",
-                "document device-agnostic backup_theme.txt, safe auto-restore/read-back, self-test; no obsolete Motorola/manual-only claims",
+                "installing SKILL Play-safe docs",
+                "document device-agnostic v1.3.0 SET_WALLPAPER-only checks, no Shizuku/ADB grants, MainActivity/MonoHomeActivity cold launches, live wallpaper, monoui_prefs, self-test",
             )
     guard_issues = stale_docs_guard_problems(SKILLS_DIR, ROOT)
     if guard_issues:
-        report.fail("stale three-key docs guard", "; ".join(guard_issues[:6]))
+        report.fail("stale v1.3 docs guard", "; ".join(guard_issues[:6]))
     else:
         report.ok(
-            "stale three-key docs guard",
-            "zero stale wording; four managed color keys documented in rubric and dependency reference",
+            "stale v1.3 docs guard",
+            "zero stale v1.2 claims; v1.3 zero-dependency and 180000 baselines present",
         )
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_root = Path(temp_dir)
@@ -1030,8 +1114,9 @@ def run_documentation_contracts(report: Report) -> None:
         forbidden = fake_skills / "monoui-zero-bloat-java" / "references" / "forbidden-deps.md"
         rubric.parent.mkdir(parents=True)
         forbidden.parent.mkdir(parents=True)
-        rubric.write_text("four managed color keys\n", encoding="utf-8")
-        forbidden.write_text("four managed color keys\n", encoding="utf-8")
+        clean_contract = "v1.3.0 zero runtime dependencies 180000\n"
+        rubric.write_text(clean_contract, encoding="utf-8")
+        forbidden.write_text(clean_contract, encoding="utf-8")
         missing_issues = stale_docs_guard_problems(fake_skills, temp_root)
         if any("README.md" in issue for issue in missing_issues) and any(
             "AGENTS.md" in issue for issue in missing_issues
@@ -1045,19 +1130,34 @@ def run_documentation_contracts(report: Report) -> None:
                 "stale docs guard missing contract docs",
                 "missing README.md/AGENTS.md were not rejected: " + "; ".join(missing_issues),
             )
-        (temp_root / "README.md").write_text("four managed color keys\n", encoding="utf-8")
-        (temp_root / "AGENTS.md").write_text("four managed color keys\n", encoding="utf-8")
-        rubric.write_text("four managed color keys\nthree managed color keys\n", encoding="utf-8")
+        (temp_root / "README.md").write_text(clean_contract, encoding="utf-8")
+        (temp_root / "AGENTS.md").write_text(clean_contract, encoding="utf-8")
+        rubric.write_text(
+            clean_contract + "live v1.2.0 four managed color keys\n",
+            encoding="utf-8",
+        )
         stale_issues = stale_docs_guard_problems(fake_skills, temp_root)
-        if any("three" in issue for issue in stale_issues):
+        if any("live v1\\.2\\.0" in issue or "four managed color keys" in issue for issue in stale_issues):
             report.ok(
-                "stale docs guard three-key negative proof",
-                "stale three-key wording rejected in fixture",
+                "stale docs guard v1.2 negative proof",
+                "stale live v1.2.0 and four-key wording rejected in fixture",
             )
         else:
             report.fail(
-                "stale docs guard three-key negative proof",
-                "stale three-key fixture was not rejected: " + "; ".join(stale_issues),
+                "stale docs guard v1.2 negative proof",
+                "stale fixture was not rejected: " + "; ".join(stale_issues),
+            )
+        rubric.write_text(clean_contract + "no Shizuku; WRITE_SECURE_SETTINGS forbidden\n", encoding="utf-8")
+        negative_list_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if not negative_list_issues:
+            report.ok(
+                "stale docs guard allows negative forbidden lists",
+                "no Shizuku and WRITE_SECURE_SETTINGS forbidden accepted",
+            )
+        else:
+            report.fail(
+                "stale docs guard allows negative forbidden lists",
+                "negative forbidden-list wording was rejected: " + "; ".join(negative_list_issues),
             )
 
 
@@ -2045,310 +2145,644 @@ print("SCREEN_MAPPER_OK")
 def run_guardrail_regressions(report: Report) -> None:
     report.category("Guardrail script regressions")
     audit_script = (
-        SKILLS_DIR / "shizuku-ipc-hardening" / "scripts" / "audit_shizuku_ipc.sh"
+        SKILLS_DIR / "play-store-zero-priv-security" / "scripts" / "audit_play_safety.sh"
     )
-    live_manifest = ROOT / "app" / "src" / "main" / "AndroidManifest.xml"
-    try:
-        proc = subprocess.run(
-            ["bash", str(audit_script)],
+    budget_script = (
+        SKILLS_DIR / "monoui-zero-bloat-java" / "scripts" / "check_apk_budget.sh"
+    )
+    gate_script = (
+        SKILLS_DIR / "adversarial-android-review" / "scripts" / "run_full_gate.sh"
+    )
+
+    def run_audit(args, env_extra=None):
+        env = script_env()
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run(
+            ["bash", str(audit_script)] + args,
             capture_output=True,
             text=True,
             timeout=30,
-            env=script_env(),
+            env=env,
             cwd=str(ROOT),
             check=False,
         )
-    except Exception as exc:
-        report.fail("audit_shizuku_ipc live pass", f"harness error: {exc}")
-    else:
+
+    def report_audit_failure(label, proc, expected_fragments):
+        combined = proc.stdout + proc.stderr
+        missing = [frag for frag in expected_fragments if frag not in combined]
+        if proc.returncode != 0 and not missing and "RESULT: FAIL" in combined:
+            report.ok(label, "nonzero with " + ", ".join(expected_fragments))
+            return True
+        report.fail(
+            label,
+            f"exit={proc.returncode} missing={missing} output={combined.strip()[:260]!r}",
+        )
+        return False
+
+    try:
+        proc = run_audit([])
+        combined = proc.stdout + proc.stderr
         if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
-            report.ok("audit_shizuku_ipc live pass", "RESULT: PASS")
+            report.ok("audit_play_safety live pass", "RESULT: PASS")
         else:
-            detail = (proc.stderr or proc.stdout).strip().splitlines()
             report.fail(
-                "audit_shizuku_ipc live pass",
-                f"exit {proc.returncode}: {detail[-1] if detail else 'no output'}",
+                "audit_play_safety live pass",
+                f"exit {proc.returncode}: {combined.strip()[:300]!r}",
             )
-    try:
-        with tempfile.TemporaryDirectory(prefix="monoui-audit-test.") as temp_dir:
-            src = Path(temp_dir) / "bad src"
-            src.mkdir()
-            (src / "Bad.java").write_text(
-                'class Bad { void f() { Runtime.getRuntime().exec("sh -c id"); } }\n',
-                encoding="utf-8",
-            )
-            (src / "Spaced.java").write_text(
-                'class Spaced { void f() { Runtime.getRuntime().exec ("sh -c id"); } }\n',
-                encoding="utf-8",
-            )
-            (src / "Multi.java").write_text(
-                'class Multi {\n  void f() {\n    Runtime.getRuntime()\n      .exec("sh -c id");\n  }\n}\n',
-                encoding="utf-8",
-            )
-            (src / "RawExec.java").write_text(
-                'class RawExec { void f() { Runtime.exec("sh -c id"); } }\n',
-                encoding="utf-8",
-            )
-            (src / "LiteralShell.java").write_text(
-                'class LiteralShell { void f() { String a = "sh"; String b = "-c"; } }\n',
-                encoding="utf-8",
-            )
-            proc = subprocess.run(
-                [
-                    "bash",
-                    str(audit_script),
-                    "--src",
-                    str(src),
-                    "--manifest",
-                    str(live_manifest),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=script_env(),
-                check=False,
-            )
-            required = [
-                "Bad.java:1",
-                "Spaced.java:1",
-                "Multi.java:3",
-                "RawExec.java:1",
-                "LiteralShell.java:1",
-            ]
-            missing = [item for item in required if item not in proc.stdout]
-            if (
-                proc.returncode != 0
-                and not missing
-                and "RESULT: FAIL" in proc.stdout
-                and 'literal "sh"' in proc.stdout
-                and 'literal "-c"' in proc.stdout
-            ):
-                report.ok(
-                    "audit_shizuku_ipc negative fixtures",
-                    "spaced, multiline, Runtime.exec, literal sh/-c, spaces in path all fail nonzero",
-                )
-            else:
-                report.fail(
-                    "audit_shizuku_ipc negative fixtures",
-                    f"exit {proc.returncode}, missing={missing}",
-                )
-
-            clean_src = Path(temp_dir) / "clean"
-            clean_src.mkdir()
-            (clean_src / "Clean.java").write_text(
-                "class Clean { void ok() {} }\n",
-                encoding="utf-8",
-            )
-            bad_manifest = Path(temp_dir) / "bad-manifest.xml"
-            bad_manifest.write_text(
-                '<?xml version="1.0" encoding="utf-8"?>\n'
-                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
-                'package="com.monoui.app">\n'
-                '    <uses-permission android:name="android.permission.INTERNET" />\n'
-                '    <application android:allowBackup="false" android:label="Bad" />\n'
-                "</manifest>\n",
-                encoding="utf-8",
-            )
-            proc = subprocess.run(
-                [
-                    "bash",
-                    str(audit_script),
-                    "--src",
-                    str(clean_src),
-                    "--manifest",
-                    str(bad_manifest),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=script_env(),
-                check=False,
-            )
-            if (
-                proc.returncode != 0
-                and "FORBIDDEN MANIFEST" in proc.stdout
-                and "forbidden permission android.permission.INTERNET" in proc.stdout
-                and "RESULT: FAIL" in proc.stdout
-            ):
-                report.ok(
-                    "audit_shizuku_ipc forbidden manifest",
-                    "INTERNET permission fails nonzero",
-                )
-            else:
-                report.fail(
-                    "audit_shizuku_ipc forbidden manifest",
-                    f"exit {proc.returncode}, output={proc.stdout.strip()[:200]!r}",
-                )
-
-            empty_src = Path(temp_dir) / "empty-src"
-            empty_src.mkdir()
-            proc = subprocess.run(
-                [
-                    "bash",
-                    str(audit_script),
-                    "--src",
-                    str(empty_src),
-                    "--manifest",
-                    str(live_manifest),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=script_env(),
-                check=False,
-            )
-            combined = proc.stdout + proc.stderr
-            if (
-                proc.returncode != 0
-                and "no .java files found" in combined
-                and "RESULT: FAIL" in proc.stdout
-            ):
-                report.ok(
-                    "audit_shizuku_ipc empty source fails closed",
-                    "zero Java files rejects nonzero",
-                )
-            else:
-                report.fail(
-                    "audit_shizuku_ipc empty source fails closed",
-                    f"exit {proc.returncode}, output={combined.strip()[:200]!r}",
-                )
     except Exception as exc:
-        report.fail("audit_shizuku_ipc negative fixtures", f"harness error: {exc}")
+        report.fail("audit_play_safety live pass", f"harness error: {exc}")
 
     try:
-        with tempfile.TemporaryDirectory(prefix="monoui-manifest-attr-test.") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="monoui-play-audit-test.") as temp_dir:
             base = Path(temp_dir)
-            clean_src = base / "clean"
+            clean_src = base / "clean src"
             clean_src.mkdir()
             (clean_src / "Clean.java").write_text(
-                "class Clean { void ok() {} }\n",
-                encoding="utf-8",
+                "class Clean { void ok() {} }\n", encoding="utf-8"
             )
-            header = (
+            manifest_header = (
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
                 '    xmlns:tools="http://schemas.android.com/tools"\n'
                 '    package="com.monoui.app">\n'
             )
+            clean_manifest = base / "clean-manifest.xml"
+            clean_manifest.write_text(
+                manifest_header
+                + '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                + '    <application android:allowBackup="false" android:label="MonoUI" />\n'
+                + "</manifest>\n",
+                encoding="utf-8",
+            )
+            clean_gradle = base / "clean-build.gradle.kts"
+            clean_gradle.write_text(
+                'plugins { id("com.android.application") }\n'
+                "android {\n"
+                "    buildFeatures {\n"
+                "        aidl = false\n"
+                "    }\n"
+                "}\n"
+                "dependencies {\n"
+                "    // Zero runtime dependencies.\n"
+                '    testImplementation("junit:junit:4.13.2")\n'
+                '    testImplementation("org.json:json:20240303")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            clean_proguard = base / "clean-proguard.pro"
+            clean_proguard.write_text(
+                "# MainActivity keep\n"
+                "-keep class com.monoui.app.MainActivity { *; }\n",
+                encoding="utf-8",
+            )
 
-            def run_manifest(name, body):
+            def base_args(
+                src=clean_src,
+                manifest=clean_manifest,
+                gradle=clean_gradle,
+                proguard=clean_proguard,
+            ):
+                return [
+                    "--src", str(src),
+                    "--manifest", str(manifest),
+                    "--gradle", str(gradle),
+                    "--proguard", str(proguard),
+                ]
+
+            def write_manifest(name, body):
                 manifest = base / name
-                manifest.write_text(header + body, encoding="utf-8")
-                return subprocess.run(
-                    [
-                        "bash",
-                        str(audit_script),
-                        "--src",
-                        str(clean_src),
-                        "--manifest",
-                        str(manifest),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    env=script_env(),
-                    check=False,
+                manifest.write_text(manifest_header + body, encoding="utf-8")
+                return manifest
+
+            proc = run_audit(base_args())
+            combined = proc.stdout + proc.stderr
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+                report.ok(
+                    "audit_play_safety clean minimal fixture passes",
+                    "clean src/manifest/gradle/proguard accepted (path with space)",
+                )
+            else:
+                report.fail(
+                    "audit_play_safety clean minimal fixture passes",
+                    f"exit {proc.returncode} output={combined.strip()[:260]!r}",
                 )
 
-            proc = run_manifest(
+            bad_src = base / "bad src"
+            bad_src.mkdir()
+            bad_files = {
+                "BadShizuku.java": (
+                    "class BadShizuku {\n"
+                    "    // legacy shizuku bridge comment\n"
+                    "}\n"
+                ),
+                "IPrivilege.java": "interface IPrivilegeService {}\n",
+                "WriteSecure.java": (
+                    'class WriteSecure { String p = "android.permission.WRITE_SECURE_SETTINGS"; }\n'
+                ),
+                "ShizukuGrantCls.java": 'class GrantCls { String g = "ShizukuGrant"; }\n',
+                "PmGrant.java": 'class PmGrant { String c = "pm grant"; }\n',
+                "ContentUpdate.java": 'class ContentUpdate { String c = "content update"; }\n',
+                "BadExec.java": (
+                    'class BadExec { void f() { Runtime.getRuntime().exec("sh -c id"); } }\n'
+                ),
+                "SpacedExec.java": (
+                    'class SpacedExec { void f() { Runtime.getRuntime().exec ("sh -c id"); } }\n'
+                ),
+                "MultiExec.java": (
+                    "class MultiExec {\n"
+                    "  void f() {\n"
+                    "    Runtime.getRuntime()\n"
+                    '      .exec("sh -c id");\n'
+                    "  }\n"
+                    "}\n"
+                ),
+                "RawExec.java": (
+                    'class RawExec { void f() { Runtime.exec("sh -c id"); } }\n'
+                ),
+                "ProcessSh.java": (
+                    'class ProcessSh { void f() { new ProcessBuilder("sh", "-c", "id"); } }\n'
+                ),
+                "SpacedProcess.java": (
+                    'class SpacedProcess { void f() { new ProcessBuilder ("sh", "-c", "id"); } }\n'
+                ),
+                "MultiProcess.java": (
+                    "class MultiProcess {\n"
+                    "  void f() {\n"
+                    "    new ProcessBuilder(\n"
+                    '      "sh", "-c", "id");\n'
+                    "  }\n"
+                    "}\n"
+                ),
+                "ShellPath.java": 'class ShellPath { String s = "/system/bin/sh"; }\n',
+                "LiteralShell.java": (
+                    'class LiteralShell { void f() { String a = "sh"; String b = "-c"; } }\n'
+                ),
+            }
+            for filename, content in bad_files.items():
+                (bad_src / filename).write_text(content, encoding="utf-8")
+            proc = run_audit(base_args(src=bad_src))
+            expected = [
+                "BadShizuku.java:2",
+                "IPrivilege.java:1",
+                "WriteSecure.java:1",
+                "ShizukuGrantCls.java:1",
+                "PmGrant.java:1",
+                "ContentUpdate.java:1",
+                "BadExec.java:1",
+                "SpacedExec.java:1",
+                "MultiExec.java:3",
+                "RawExec.java:1",
+                "ProcessSh.java:1",
+                "SpacedProcess.java:1",
+                "MultiProcess.java:3",
+                "ShellPath.java:1",
+                "LiteralShell.java:1",
+                'literal "sh"',
+                'literal "-c"',
+            ]
+            report_audit_failure(
+                "audit_play_safety forbidden source patterns",
+                proc,
+                expected + ["RESULT: FAIL"],
+            )
+
+            empty_src = base / "empty-src"
+            empty_src.mkdir()
+            proc = run_audit(base_args(src=empty_src))
+            report_audit_failure(
+                "audit_play_safety empty source fails closed",
+                proc,
+                ["no .java files found", "RESULT: FAIL"],
+            )
+
+            bad_manifest = write_manifest(
+                "bad-manifest.xml",
+                '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                '    <uses-permission android:name="android.permission.INTERNET" />\n'
+                '    <application android:allowBackup="false" android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            proc = run_audit(base_args(manifest=bad_manifest))
+            report_audit_failure(
+                "audit_play_safety forbidden manifest INTERNET",
+                proc,
+                [
+                    "FORBIDDEN MANIFEST",
+                    "forbidden permission android.permission.INTERNET",
+                    "RESULT: FAIL",
+                ],
+            )
+
+            forbidden_permissions = [
+                "android.permission.INTERNET",
+                "android.permission.WRITE_SECURE_SETTINGS",
+                "android.permission.QUERY_ALL_PACKAGES",
+                "android.permission.BIND_ACCESSIBILITY_SERVICE",
+                "android.permission.READ_MEDIA_IMAGES",
+                "android.permission.REQUEST_DELETE_PACKAGES",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.FOREGROUND_SERVICE",
+            ]
+            all_failed = True
+            for index, permission in enumerate(forbidden_permissions):
+                manifest = write_manifest(
+                    f"forbidden-{index}.xml",
+                    '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                    f'    <uses-permission android:name="{permission}" />\n'
+                    '    <application android:allowBackup="false" android:label="Bad" />\n'
+                    "</manifest>\n",
+                )
+                proc = run_audit(base_args(manifest=manifest))
+                combined = proc.stdout + proc.stderr
+                if (
+                    proc.returncode == 0
+                    or f"forbidden permission {permission}" not in combined
+                    or "RESULT: FAIL" not in combined
+                ):
+                    all_failed = False
+                    report.fail(
+                        f"audit_play_safety forbidden permission {permission}",
+                        f"exit={proc.returncode} output={combined.strip()[:200]!r}",
+                    )
+            if all_failed:
+                report.ok(
+                    "audit_play_safety forbidden permission matrix",
+                    "INTERNET, privileged, query-all, accessibility, media, delete, boot, FGS all fail",
+                )
+
+            spoof_manifest = write_manifest(
                 "tools-name-spoof.xml",
                 '    <uses-permission tools:name="android.permission.WRITE_SECURE_SETTINGS" '
                 'android:name="android.permission.INTERNET" />\n'
                 '    <application android:allowBackup="false" android:label="Bad" />\n'
                 "</manifest>\n",
             )
-            if (
-                proc.returncode != 0
-                and "FORBIDDEN MANIFEST" in proc.stdout
-                and "forbidden permission android.permission.INTERNET" in proc.stdout
-            ):
-                report.ok(
-                    "audit_shizuku_ipc tools:name spoof",
-                    "exact android:name selected; INTERNET still fails",
-                )
-            else:
-                report.fail(
-                    "audit_shizuku_ipc tools:name spoof",
-                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
-                )
-
-            proc = run_manifest(
-                "tools-backup-spoof.xml",
-                '    <application tools:allowBackup="false" android:label="Bad" />\n'
-                "</manifest>\n",
+            proc = run_audit(base_args(manifest=spoof_manifest))
+            report_audit_failure(
+                "audit_play_safety tools:name spoof",
+                proc,
+                ["FORBIDDEN MANIFEST", "forbidden permission android.permission.INTERNET"],
             )
-            if (
-                proc.returncode != 0
-                and "FORBIDDEN MANIFEST" in proc.stdout
-                and 'android:allowBackup="false"' in proc.stdout
-            ):
-                report.ok(
-                    "audit_shizuku_ipc tools:allowBackup spoof",
-                    "exact android:allowBackup required",
-                )
-            else:
-                report.fail(
-                    "audit_shizuku_ipc tools:allowBackup spoof",
-                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
-                )
 
-            proc = run_manifest(
+            ignored_manifest = write_manifest(
                 "tools-name-ignored.xml",
                 '    <uses-permission tools:name="android.permission.INTERNET" '
-                'android:name="android.permission.WRITE_SECURE_SETTINGS" />\n'
+                'android:name="android.permission.SET_WALLPAPER" />\n'
                 '    <application android:allowBackup="false" android:label="Good" />\n'
                 "</manifest>\n",
             )
+            proc = run_audit(base_args(manifest=ignored_manifest))
             if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
                 report.ok(
-                    "audit_shizuku_ipc ignores tools namespace",
-                    "tools:name INTERNET ignored when android:name is allowed",
+                    "audit_play_safety ignores tools namespace",
+                    "tools:name INTERNET ignored when android:name is SET_WALLPAPER",
                 )
             else:
                 report.fail(
-                    "audit_shizuku_ipc ignores tools namespace",
-                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                    "audit_play_safety ignores tools namespace",
+                    f"exit {proc.returncode} output={(proc.stdout + proc.stderr).strip()[:200]!r}",
                 )
 
-            notmanifest = base / "not-manifest.xml"
-            notmanifest.write_text(
+            backup_true = write_manifest(
+                "backup-true.xml",
+                '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                '    <application android:allowBackup="true" android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            proc = run_audit(base_args(manifest=backup_true))
+            report_audit_failure(
+                "audit_play_safety allowBackup true",
+                proc,
+                ['android:allowBackup="false"', "RESULT: FAIL"],
+            )
+
+            backup_missing = write_manifest(
+                "backup-missing.xml",
+                '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                '    <application android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            proc = run_audit(base_args(manifest=backup_missing))
+            report_audit_failure(
+                "audit_play_safety allowBackup missing",
+                proc,
+                ['android:allowBackup="false"', "RESULT: FAIL"],
+            )
+
+            backup_spoof = write_manifest(
+                "backup-spoof.xml",
+                '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                '    <application tools:allowBackup="false" android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            proc = run_audit(base_args(manifest=backup_spoof))
+            report_audit_failure(
+                "audit_play_safety tools:allowBackup spoof",
+                proc,
+                ['android:allowBackup="false"', "RESULT: FAIL"],
+            )
+
+            missing_permission = write_manifest(
+                "missing-permission.xml",
+                '    <application android:allowBackup="false" android:label="Good" />\n'
+                "</manifest>\n",
+            )
+            proc = run_audit(base_args(manifest=missing_permission))
+            report_audit_failure(
+                "audit_play_safety requires SET_WALLPAPER",
+                proc,
+                ["missing required android.permission.SET_WALLPAPER", "RESULT: FAIL"],
+            )
+
+            sdk23_extra = write_manifest(
+                "sdk23-extra.xml",
+                '    <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                '    <uses-permission-sdk-23 android:name="android.permission.READ_EXTERNAL_STORAGE" />\n'
+                '    <application android:allowBackup="false" android:label="Bad" />\n'
+                "</manifest>\n",
+            )
+            proc = run_audit(base_args(manifest=sdk23_extra))
+            report_audit_failure(
+                "audit_play_safety uses-permission-sdk-23 rejected",
+                proc,
+                ["forbidden permission android.permission.READ_EXTERNAL_STORAGE", "RESULT: FAIL"],
+            )
+
+            not_manifest = base / "not-manifest.xml"
+            not_manifest.write_text(
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<notmanifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
                 '    <application android:allowBackup="false" android:label="Bad" />\n'
                 "</notmanifest>\n",
                 encoding="utf-8",
             )
-            proc = subprocess.run(
-                [
-                    "bash",
-                    str(audit_script),
-                    "--src",
-                    str(clean_src),
-                    "--manifest",
-                    str(notmanifest),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=script_env(),
-                check=False,
+            proc = run_audit(base_args(manifest=not_manifest))
+            report_audit_failure(
+                "audit_play_safety rejects non-manifest root",
+                proc,
+                ["manifest root element must be <manifest>", "RESULT: FAIL"],
             )
-            if (
-                proc.returncode != 0
-                and "manifest root element must be <manifest>" in proc.stdout
-                and "RESULT: FAIL" in proc.stdout
-            ):
+
+            clean_permissions = base / "clean-permissions.txt"
+            clean_permissions.write_text(
+                "package: com.monoui.app\n"
+                "uses-permission: name='android.permission.SET_WALLPAPER'\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args() + ["--permissions-file", str(clean_permissions)])
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
                 report.ok(
-                    "audit_shizuku_ipc rejects non-manifest root",
-                    "non-manifest XML root fails nonzero",
+                    "audit_play_safety permissions file clean passes",
+                    "SET_WALLPAPER only accepted",
                 )
             else:
                 report.fail(
-                    "audit_shizuku_ipc rejects non-manifest root",
-                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                    "audit_play_safety permissions file clean passes",
+                    f"exit={proc.returncode} output={(proc.stdout + proc.stderr).strip()[:200]!r}",
                 )
+
+            bad_permissions = base / "bad-permissions.txt"
+            bad_permissions.write_text(
+                "android.permission.SET_WALLPAPER: granted=true\n"
+                "android.permission.INTERNET: granted=false\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args() + ["--permissions-file", str(bad_permissions)])
+            report_audit_failure(
+                "audit_play_safety permissions file forbidden fails",
+                proc,
+                ["forbidden permission android.permission.INTERNET", "RESULT: FAIL"],
+            )
+
+            empty_permissions = base / "empty-permissions.txt"
+            empty_permissions.write_text("package: com.monoui.app\n", encoding="utf-8")
+            proc = run_audit(base_args() + ["--permissions-file", str(empty_permissions)])
+            report_audit_failure(
+                "audit_play_safety empty permissions file fails closed",
+                proc,
+                ["no android.permission entries found", "RESULT: FAIL"],
+            )
+
+            bad_gradle = base / "bad-build.gradle.kts"
+            bad_gradle.write_text(
+                'plugins { id("com.android.application") }\n'
+                "android {\n"
+                "    buildFeatures { aidl = true }\n"
+                "}\n"
+                "dependencies {\n"
+                '    implementation("androidx.appcompat:appcompat:1.7.0")\n'
+                '    testImplementation("com.github.bumptech.glide:glide:4.16.0")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args(gradle=bad_gradle))
+            report_audit_failure(
+                "audit_play_safety Gradle purity violations",
+                proc,
+                [
+                    "aidl must be false",
+                    "forbidden Gradle dependency configuration 'implementation'",
+                    "forbidden testImplementation artifact com.github.bumptech.glide:glide:4.16.0",
+                    "RESULT: FAIL",
+                ],
+            )
+
+            api_gradle = base / "api-build.gradle.kts"
+            api_gradle.write_text(
+                'plugins { id("com.android.application") }\n'
+                "dependencies {\n"
+                '    api("androidx.annotation:annotation:1.3.0")\n'
+                '    compileOnly("androidx.annotation:annotation:1.3.0")\n'
+                '    testImplementation("junit:junit:4.13.2")\n'
+                '    testImplementation("org.json:json:20240303")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args(gradle=api_gradle))
+            report_audit_failure(
+                "audit_play_safety Gradle api/compileOnly rejected",
+                proc,
+                [
+                    "forbidden Gradle dependency configuration 'api'",
+                    "forbidden Gradle dependency configuration 'compileOnly'",
+                    "RESULT: FAIL",
+                ],
+            )
+
+            clean_gradle_comments = base / "comments-build.gradle.kts"
+            clean_gradle_comments.write_text(
+                'plugins { id("com.android.application") }\n'
+                "/* implementation(\"commented out\") */\n"
+                "dependencies {\n"
+                '    // implementation("also commented")\n'
+                '    testImplementation("junit:junit:4.13.2")\n'
+                '    testImplementation("org.json:json:20240303")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args(gradle=clean_gradle_comments))
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+                report.ok(
+                    "audit_play_safety Gradle comments ignored",
+                    "commented implementation lines do not false-positive",
+                )
+            else:
+                report.fail(
+                    "audit_play_safety Gradle comments ignored",
+                    f"exit={proc.returncode} output={(proc.stdout + proc.stderr).strip()[:200]!r}",
+                )
+
+            bad_proguard = base / "bad-proguard.pro"
+            bad_proguard.write_text(
+                "-keep class com.monoui.app.MainActivity { *; }\n"
+                "-keep class moe.shizuku.** { *; }\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args(proguard=bad_proguard))
+            report_audit_failure(
+                "audit_play_safety ProGuard Shizuku rule rejected",
+                proc,
+                ["bad-proguard.pro:2", "forbidden Shizuku/privileged rule", "RESULT: FAIL"],
+            )
+
+            dummy_apk = base / "dummy.apk"
+            dummy_apk.write_bytes(b"PK\x03\x04dummy")
+            fake_sdk = base / "fake-sdk"
+            fake_bt = fake_sdk / "build-tools" / "36.0.0"
+            fake_bt.mkdir(parents=True)
+            fake_aapt2 = fake_bt / "aapt2"
+            fake_aapt2.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [[ "${1:-}" == "dump" && "${2:-}" == "permissions" ]]; then\n'
+                '  printf "package: com.monoui.app\\nuses-permission: name=\'android.permission.SET_WALLPAPER\'\\n"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_aapt2, 0o755)
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--apk", str(dummy_apk)],
+                env_extra={"ANDROID_HOME": str(fake_sdk), "ANDROID_SDK_ROOT": str(fake_sdk)},
+            )
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+                report.ok(
+                    "audit_play_safety APK aapt2 audit passes",
+                    "fake aapt2 dump with only SET_WALLPAPER accepted",
+                )
+            else:
+                report.fail(
+                    "audit_play_safety APK aapt2 audit passes",
+                    f"exit={proc.returncode} output={(proc.stdout + proc.stderr).strip()[:240]!r}",
+                )
+
+            fake_aapt2.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [[ "${1:-}" == "dump" && "${2:-}" == "permissions" ]]; then\n'
+                '  printf "package: com.monoui.app\\n"\n'
+                '  printf "uses-permission: name=\'android.permission.SET_WALLPAPER\'\\n"\n'
+                '  printf "uses-permission: name=\'android.permission.INTERNET\'\\n"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_aapt2, 0o755)
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--apk", str(dummy_apk)],
+                env_extra={"ANDROID_HOME": str(fake_sdk), "ANDROID_SDK_ROOT": str(fake_sdk)},
+            )
+            report_audit_failure(
+                "audit_play_safety APK extra permission fails",
+                proc,
+                ["forbidden permission android.permission.INTERNET", "RESULT: FAIL"],
+            )
+
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--apk", str(base / "missing.apk")],
+                env_extra={"ANDROID_HOME": str(fake_sdk), "ANDROID_SDK_ROOT": str(fake_sdk)},
+            )
+            report_audit_failure(
+                "audit_play_safety missing APK fails closed",
+                proc,
+                ["APK not found", "RESULT: FAIL"],
+            )
+
+            empty_home = base / "empty-home"
+            empty_home.mkdir()
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--apk", str(dummy_apk)],
+                env_extra={
+                    "ANDROID_HOME": str(base / "missing-sdk"),
+                    "ANDROID_SDK_ROOT": str(base / "missing-sdk"),
+                    "HOME": str(empty_home),
+                    "PATH": "/usr/bin:/bin",
+                },
+            )
+            report_audit_failure(
+                "audit_play_safety missing aapt2 fails closed",
+                proc,
+                ["aapt2 not found", "RESULT: FAIL"],
+            )
+
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--aab", str(base / "missing.aab")],
+            )
+            report_audit_failure(
+                "audit_play_safety missing AAB fails closed",
+                proc,
+                ["AAB not found", "RESULT: FAIL"],
+            )
+
+            fake_aab = base / "fake.aab"
+            with zipfile.ZipFile(fake_aab, "w") as archive:
+                archive.writestr("base/manifest/AndroidManifest.xml", (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                    'package="com.monoui.app">\n'
+                    '  <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                    '  <application android:allowBackup="false" android:label="MonoUI" />\n'
+                    "</manifest>\n"
+                ).encode("utf-8"))
+                archive.writestr("base/dex/classes.dex", b"dex\n035\x00")
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--aab", str(fake_aab)],
+            )
+            combined = proc.stdout + proc.stderr
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+                report.ok(
+                    "audit_play_safety AAB manifest audit passes",
+                    "valid AAB structure and SET_WALLPAPER/allowBackup false accepted",
+                )
+            else:
+                report.fail(
+                    "audit_play_safety AAB manifest audit passes",
+                    f"exit={proc.returncode} output={combined.strip()[:240]!r}",
+                )
+
+            bad_aab = base / "bad.aab"
+            with zipfile.ZipFile(bad_aab, "w") as archive:
+                archive.writestr("base/manifest/AndroidManifest.xml", (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                    'package="com.monoui.app">\n'
+                    '  <uses-permission android:name="android.permission.SET_WALLPAPER" />\n'
+                    '  <uses-permission android:name="android.permission.INTERNET" />\n'
+                    '  <application android:allowBackup="false" android:label="MonoUI" />\n'
+                    "</manifest>\n"
+                ).encode("utf-8"))
+                archive.writestr("base/dex/classes.dex", b"dex\n035\x00")
+            proc = run_audit(
+                base_args() + ["--root", str(base), "--aab", str(bad_aab)],
+            )
+            report_audit_failure(
+                "audit_play_safety AAB forbidden permission fails",
+                proc,
+                ["forbidden permission android.permission.INTERNET", "RESULT: FAIL"],
+            )
     except Exception as exc:
-        report.fail("audit_shizuku_ipc manifest attribute tests", f"harness error: {exc}")
+        report.fail("audit_play_safety fixtures", f"harness error: {exc}")
 
     try:
         with tempfile.TemporaryDirectory(prefix="monoui-budget-layout-test.") as temp_dir:
@@ -2359,10 +2793,14 @@ def run_guardrail_regressions(report: Report) -> None:
             with zipfile.ZipFile(apk, "w") as archive:
                 archive.writestr("AndroidManifest.xml", b"manifest")
             gradlew = root / "gradlew"
-            gradlew.write_text(
-                "#!/bin/sh\necho '--- dev.rikka.shizuku:api:13.1.5'\nexit 0\n",
-                encoding="utf-8",
+            clean_gradlew = (
+                "#!/bin/sh\n"
+                "echo '------------------------------------------------------------'\n"
+                "echo \"releaseRuntimeClasspath - Runtime classpath of configuration 'releaseRuntimeClasspath'\"\n"
+                "echo 'No dependencies'\n"
+                "exit 0\n"
             )
+            gradlew.write_text(clean_gradlew, encoding="utf-8")
             os.chmod(gradlew, 0o755)
             fake_home = root / "home"
             jdk_bin = fake_home / ".local" / "opt" / "jdk17" / "bin"
@@ -2376,13 +2814,13 @@ def run_guardrail_regressions(report: Report) -> None:
             env = script_env()
             env["HOME"] = str(fake_home)
             env.pop("JAVA_HOME", None)
-            budget_script = (
-                SKILLS_DIR / "monoui-zero-bloat-java" / "scripts" / "check_apk_budget.sh"
-            )
 
-            def run_budget():
+            def run_budget(extra=None):
+                args = ["bash", str(budget_script), "--root", str(root)]
+                if extra:
+                    args.extend(extra)
                 return subprocess.run(
-                    ["bash", str(budget_script), "--root", str(root)],
+                    args,
                     capture_output=True,
                     text=True,
                     timeout=60,
@@ -2418,13 +2856,59 @@ def run_guardrail_regressions(report: Report) -> None:
                     "check_apk_budget symlink layout",
                     f"clean_rc={proc_clean.returncode} link_rc={proc_link.returncode} output={combined.strip()[:200]!r}",
                 )
+            os.unlink(str(res_dir / "layout"))
+
+            proc_tiny = run_budget(["--max-bytes", "10"])
+            combined_tiny = proc_tiny.stdout + proc_tiny.stderr
+            if (
+                proc_tiny.returncode != 0
+                and "at or above max-bytes 10" in combined_tiny
+                and "RESULT: FAIL" in combined_tiny
+            ):
+                report.ok(
+                    "check_apk_budget tiny byte cap fails",
+                    "--max-bytes 10 rejects non-empty APK",
+                )
+            else:
+                report.fail(
+                    "check_apk_budget tiny byte cap fails",
+                    f"exit={proc_tiny.returncode} output={combined_tiny.strip()[:200]!r}",
+                )
+
+            gradlew.write_text(
+                "#!/bin/sh\n"
+                "echo '+--- dev.rikka.shizuku:api:13.1.5'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            os.chmod(gradlew, 0o755)
+            proc_dep = run_budget()
+            combined_dep = proc_dep.stdout + proc_dep.stderr
+            forbidden_value = ""
+            for line in proc_dep.stdout.splitlines():
+                if line.startswith("forbidden_deps="):
+                    forbidden_value = line.split("=", 1)[1].strip()
+            if (
+                proc_dep.returncode != 0
+                and "RESULT: FAIL" in combined_dep
+                and forbidden_value.isdigit()
+                and int(forbidden_value) > 0
+            ):
+                report.ok(
+                    "check_apk_budget runtime dependency fails",
+                    f"shizuku runtime artifact rejected with forbidden_deps={forbidden_value}",
+                )
+            else:
+                report.fail(
+                    "check_apk_budget runtime dependency fails",
+                    f"exit={proc_dep.returncode} forbidden={forbidden_value!r} output={combined_dep.strip()[:220]!r}",
+                )
+            gradlew.write_text(clean_gradlew, encoding="utf-8")
+            os.chmod(gradlew, 0o755)
     except Exception as exc:
         report.fail("check_apk_budget symlink layout", f"harness error: {exc}")
 
     try:
-        gate_script = (
-            SKILLS_DIR / "adversarial-android-review" / "scripts" / "run_full_gate.sh"
-        )
         with tempfile.TemporaryDirectory(prefix="monoui-gate-xml-test.") as temp_dir:
             base = Path(temp_dir)
 
@@ -2449,27 +2933,28 @@ def run_guardrail_regressions(report: Report) -> None:
                     check=False,
                 )
 
-            proc = run_gate(write_xml("ok", 44))
+            proc = run_gate(write_xml("ok", 75))
             if (
                 proc.returncode == 0
                 and "RESULT: PASS" in proc.stdout
-                and "44/44 executed" in proc.stdout
+                and "75/75 executed" in proc.stdout
             ):
                 report.ok(
-                    "run_full_gate test stats accepts clean 44",
-                    "44/44 executed, 0 skipped/failures/errors",
+                    "run_full_gate test stats accepts clean 75",
+                    "75/75 executed, 0 skipped/failures/errors, baseline 75",
                 )
             else:
                 report.fail(
-                    "run_full_gate test stats accepts clean 44",
+                    "run_full_gate test stats accepts clean 75",
                     f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
                 )
 
             negative_cases = [
-                ("skipped", (44, 1, 0, 0), "must have 0 skipped"),
-                ("failures", (44, 0, 1, 0), "must have 0 failures"),
-                ("errors", (44, 0, 0, 1), "must have 0 failures and 0 errors"),
-                ("below baseline", (43, 0, 0, 0), "expected at least 44"),
+                ("skipped", (75, 1, 0, 0), "must have 0 skipped"),
+                ("failures", (75, 0, 1, 0), "must have 0 failures"),
+                ("errors", (75, 0, 0, 1), "must have 0 failures and 0 errors"),
+                ("old 44 floor", (44, 0, 0, 0), "expected at least 75"),
+                ("below baseline", (74, 0, 0, 0), "expected at least 75"),
             ]
             for label, values, expected_text in negative_cases:
                 slug = label.replace(" ", "-")

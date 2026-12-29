@@ -116,8 +116,10 @@ adb logcat -d -v threadtime | grep -E 'SecurityException|Permission Denial' || t
 ```
 
 These patterns mirror `scripts/verify_device.sh`. `adb shell am force-stop` keeps
-MonoUI's `monoui_prefs`; `pm clear` would wipe the backup (see
-`installing-and-managing-apps`).
+local `monoui_prefs` state (favorites, icon style, wallpaper/live seed
+preferences); `pm clear` would wipe it (see `installing-and-managing-apps`).
+MonoUI v1.3.0 has no runtime permission grant step; only install-time
+`SET_WALLPAPER` is expected.
 
 ## Mandatory rules
 

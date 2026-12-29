@@ -1,56 +1,101 @@
 # Android 12-17 (API 31-37) Capability Matrix
 
-Live MonoUI v1.2.0 build facts from `app/build.gradle.kts`: minSdk 31, compileSdk 36, targetSdk 36, Java 17. Live v1.2.0 contains pure-Java `ApiCapabilities` and `OemProfile` (`app/src/main/java/com/monoui/app/core/`), the API-aware `ThemeJsonMerger.mergeForApi(..., int sdkInt)`, `ThemeEngine`, the `WallpaperEngine`/`WallpaperMath`/`WallpaperSectionView` studio, and `IconThemeEngine`/`IconCommandParser`/`IconThemeSectionView`.
+Live MonoUI v1.3.0 build facts from `app/build.gradle.kts`: minSdk 31,
+compileSdk 36, targetSdk 36, Java 17, versionCode 4, versionName `1.3.0`.
+v1.3.0 is zero-privilege and zero-runtime-dependency: live pure-Java
+`ApiCapabilities` and `OemProfile` live under
+`app/src/main/java/com/monoui/app/core/`, alongside `ColorMath`, `WallpaperMath`,
+`AppCatalogFilter`, `IconRenderMath`, `MonoPreferences`, `AppCatalog`,
+`IconGrayscaleRenderer`, `WallpaperEngine`, `ShortcutPinHelper`,
+`SystemSettingsNavigator`, and `ThemeStyle`. Live launcher/runtime anchors are
+`MainActivity`, `MonoHomeActivity`, and `MonoLiveWallpaperService` under
+`app/src/main/java/com/monoui/app/`. There is no SystemUI theme JSON writer,
+no Shizuku/AIDL, no Quick Settings tiles, and no AccessibilityService.
 
 ## Master matrix
 
-| API / Android | Monet JSON keys | Photo Picker intent | Themed Icons | TileService launch | Edge-to-edge | 600dp+ resizability |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| API 31 / Android 12 | `mergeForApi` writes `system_palette` and legacy `accent_color` (same normalized hex), `color_source=preset`, `_applied_timestamp`, and removes `theme_style`; unrelated OEM keys are preserved verbatim. Do not emit `MONOCHROMATIC`. Mono state requires the persisted mono-intent flag plus neutral grayscale palette/accent. | `Intent.ACTION_OPEN_DOCUMENT` with `image/*`; system Photo Picker is not available. `ApiCapabilities.supportsSystemPhotoPicker(31)` is false. No `READ_MEDIA_IMAGES` or `READ_EXTERNAL_STORAGE`. | Unavailable. The `monochrome` layer in `app/src/main/res/mipmap-anydpi/ic_launcher.xml` references `@drawable/ic_launcher_monochrome`, but API 31 launchers ignore it and the UI hides controls behind a Hardware Grayscale note. | `TileService.startActivityAndCollapse(Intent)`. Live tiles use the Intent overload below API 34. Mono tile ON applies Pure Monochrome white plus mono intent; OFF restores default/strips color keys and clears intent. | Not mandatory. Live `MainActivity` opts in with `setDecorFitsSystemWindows(false)` plus non-cumulative `WindowInsets.Type.systemBars()` padding; transparent bars come from `themes.xml`. | Not target-enforced; live content column caps at 600dp centered via `UiFactory.cappedContentWidth`. |
-| API 32 / Android 12L | Same as API 31: `system_palette` plus `accent_color`, no `theme_style`, `color_source=preset`, timestamp; preserve unrelated keys. Mono state requires mono intent + neutral legacy palette/accent. | `Intent.ACTION_OPEN_DOCUMENT` only. | Unavailable; controls hidden; monochrome layer ignored by launchers. | `startActivityAndCollapse(Intent)`; legacy Mono tile ON/OFF transitions as API 31. | Not mandatory; live opt-in pattern applies. Transparent bars remain in `themes.xml`. | Large-screen multitasking exists in 12L, but resizability is not target-enforced; live 600dp centered column applies. |
-| API 33 / Android 13 | `mergeForApi` writes `system_palette`, effective `theme_style` (MONOCHROMATIC maps to `SPRITZ`), `color_source=preset`, `_applied_timestamp`, and removes legacy `accent_color`; unrelated keys preserved. `isMonochromeActiveForApi` requires mono intent + `color_source=preset` + stored effective `SPRITZ`; explicit SPRITZ without mono intent is inactive. | `MediaStore.ACTION_PICK_IMAGES` when resolvable with `Intent.ACTION_OPEN_DOCUMENT` fallback; manifest declares the PICK_IMAGES intent query. | Opt-in themed-icon controls live: `IconThemeSectionView` initializes with `themedEnabled=false` and shows Enable B&W Icons (best-effort Shizuku `content update` via `IconThemeEngine`) and Open Icon Style (OEM fallback); no launcher themed-icon setting is read or defaulted by MonoUI. | `startActivityAndCollapse(Intent)`; PendingIntent becomes required at API 34. | Not mandatory on API 33 even with target 36; keep the manual opt-in listener. | Not target-enforced; live content column caps at 600dp centered. |
-| API 34 / Android 14 | `mergeForApi` writes `system_palette`, native `theme_style` including `MONOCHROMATIC`, `color_source=preset`, timestamp, and removes legacy `accent_color`; preserve unrelated keys. `isMonochromeActiveForApi` checks stored `MONOCHROMATIC`; explicit SPRITZ is inactive. | `MediaStore.ACTION_PICK_IMAGES` with `Intent.ACTION_OPEN_DOCUMENT` fallback when unresolved/unavailable. | Opt-in, launcher/user controlled; `monochrome` layer used when enabled; API 33+ controls remain available. | `startActivityAndCollapse(PendingIntent)` required. Live `MonoThemeTileService` and `GrayscaleTileService` guard with `Build.VERSION_CODES.UPSIDE_DOWN_CAKE` and `FLAG_IMMUTABLE`. | Not mandatory on API 34; live opt-in pattern still applies. | Not target-enforced yet; live 600dp centered column and phone/tablet wallpaper bounds test on large profiles. |
-| API 35 / Android 15 | `MONOCHROMATIC` allowed in `theme_style`; `accent_color` removed on write; preserve unrelated keys and `color_source=preset`. | `MediaStore.ACTION_PICK_IMAGES`; keep `ACTION_OPEN_DOCUMENT` fallback. | Opt-in; `monochrome` layer used. | PendingIntent required (API 34+); live tile guard satisfies it. | Enforced for apps targeting 35+. MonoUI targets 36, so enforced on API 35; always consume `WindowInsets.Type.systemBars()` non-cumulatively. Live code skips `setDecorFitsSystemWindows(false)` at API 35+, relying on enforcement. | Not enforced by the API 36 large-screen rule; live 600dp adaptive layout is ready and tested with emulator `wm size`/`wm density`. |
-| API 36 / Android 16 | `MONOCHROMATIC` allowed; same JSON contract with `accent_color` removed; preserve unrelated keys and `color_source=preset`. | `MediaStore.ACTION_PICK_IMAGES`; fallback to `ACTION_OPEN_DOCUMENT`. | Opt-in at API 36 base; Android 16 QPR2+ auto-generates themed icons. Keep the `monochrome` layer and `IconThemeSectionView` auto-theme note; Shizuku toggle remains best-effort with Open Icon Style fallback. | PendingIntent required; live guard uses `UPSIDE_DOWN_CAKE` (API 34). | Enforced for target 35+ (MonoUI target 36). Live `MainActivity` always applies system-bars insets and relies on enforcement at API 35+. | Enforced for apps targeting 36 at 600dp and above; orientation/resizability restrictions are ignored. Live content caps at 600dp centered; tablet/foldable wallpaper output preserves natural aspect capped at 3840px. |
-| API 37 / Android 17 | `MONOCHROMATIC` allowed; same JSON contract with `accent_color` removed; preserve every unrelated key and `color_source=preset`. | `MediaStore.ACTION_PICK_IMAGES` primary; keep `ACTION_OPEN_DOCUMENT` fallback. | Auto-generated themed icons continue from Android 16 QPR2+ and API 37; keep the `monochrome` layer and launcher-driven appearance. | PendingIntent required; keep the API 34+ branch. | Enforced for target 35+ (MonoUI target 36); keep `WindowInsets.Type.systemBars()` padding. | 600dp+ resizability enforced with target 36+; test tablets and foldables; live 600dp centered layout applies. |
+| API / Android | Launcher and ROLE_HOME | Predictive back | Photo Picker | Themed icons and local icons | WallpaperColors hints / live wallpaper | Edge-to-edge | 600dp+ resizability |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| API 31 / Android 12 | `MonoHomeActivity` is a `CATEGORY_HOME` B&W launcher with `Theme.MonoUI.Home`, `singleTask`, `clearTaskOnLaunch`, `stateNotNeeded`, `excludeFromRecents`, favorites cap 6, searchable drawer, and 600dp centered column. `supportsRoleHome(31)` is true (API 29+); `SystemSettingsNavigator` requests `ROLE_HOME` via `RoleManager`, falling back to `ACTION_HOME_SETTINGS` then `ACTION_SETTINGS`. | `supportsPredictiveBackApi(31)` is false. There is no `OnBackInvokedCallback` registration; Home back must still never finish. Manifest sets `enableOnBackInvokedCallback="true"` for newer APIs. | `supportsSystemPhotoPicker(31)` is false. Use `Intent.ACTION_OPEN_DOCUMENT` with `image/*`; no storage or media permissions. Manifest keeps the PICK_IMAGES query for API 33+ code paths. | Platform themed icons unavailable; guidance points to built-in grayscale. `IconGrayscaleRenderer` renders uniform local grayscale icons off-main with `ColorMatrix` and a heap-budgeted `LruCache`; `IconRenderMath` supports `MONO_LIGHT`, `MONO_DARK`, `MONO_NOIR`, `TEXT_ONLY`, 48..192px, FNV-1a ids, badge contrast, Unicode-safe initials. | `supportsWallpaperColorHints(31)` is true (API 27+). `WallpaperMath.LiveColorSeed` seeds `PURE_DARK`, `SOFT_SLATE`, `WARM_ASH`, `MONO_LIGHT`; `computeLiveWallpaperHints` returns 1 (dark text) for light or 2 (dark theme) for dark backgrounds. `MonoLiveWallpaperService` static-render only, no polling loops; `clampScrimAlpha` maps 0..85 percent to 0..217 alpha. | Not enforced at API 31 (`requiresEdgeToEdge(31, 36)` false). `MainActivity` opts in below API 35 with `setDecorFitsSystemWindows(false)` and consumes `WindowInsets.Type.systemBars()` non-cumulatively; `themes.xml` keeps transparent bars. | Not target-enforced; live UI centers a max-600dp column via `UiFactory.cappedContentWidth` in both `MainActivity` and `MonoHomeActivity`. |
+| API 32 / Android 12L | Same as API 31: `MonoHomeActivity`, `ROLE_HOME` supported (`supportsRoleHome(32)` true), Home/Settings fallbacks, favorites cap 6, 600dp column. | `supportsPredictiveBackApi(32)` false; Home back never finishes. | `supportsSystemPhotoPicker(32)` false; `ACTION_OPEN_DOCUMENT` only; no media/storage permissions. | Unavailable platform themed icons; same local `IconGrayscaleRenderer` styles and `ShortcutPinHelper` optional pinned shortcuts with off-main render and main-thread `requestPinShortcut`. | WallpaperColors hints true (API 27+); static live wallpaper seeds and 0..85 to 0..217 scrim clamp as API 31. | Not enforced (`requiresEdgeToEdge(32, 36)` false); opt-in insets pattern applies. | Large-screen multitasking exists in 12L but resizability is not target-enforced; 600dp centered cap applies. |
+| API 33 / Android 13 | `ROLE_HOME` supported; `SystemSettingsNavigator.openDefaultHomeSettings` uses role request then `ACTION_HOME_SETTINGS` then `ACTION_SETTINGS`; `MonoHomeActivity` handles `systemBars()` plus `ime()` non-cumulatively. | `supportsPredictiveBackApi(33)` true. `MonoHomeActivity` registers an `OnBackInvokedCallback` via `OnBackInvokedDispatcher` to close the drawer/clear search; clean Home back is silently consumed and never calls `finish()`. No `KEYCODE_BACK` handling. | `supportsSystemPhotoPicker(33)` true; `MediaStore.ACTION_PICK_IMAGES` when resolvable with `Intent.ACTION_OPEN_DOCUMENT` fallback. Manifest declares the PICK_IMAGES intent query; never add `READ_MEDIA_IMAGES` or storage permissions. | Public themed-icon opt-in exists (`supportsThemedIcons(33)` true); adaptive icon keeps the `monochrome` layer referencing `@drawable/ic_launcher_monochrome`. MonoUI offers local `IconGrayscaleRenderer` styles and pinned shortcuts with no privileged toggle. | WallpaperColors hints true; `MonoLiveWallpaperService.onComputeColors()` returns `WallpaperColors` with hints 1/2 and calls `notifyColorsChanged()` inside try/catch; zero animation/polling loops. | Not enforced (`requiresEdgeToEdge(33, 36)` false); keep opt-in insets handling. | Not target-enforced; live 600dp centered column applies. |
+| API 34 / Android 14 | `ROLE_HOME` supported; launcher role/intent fallbacks unchanged; `MonoHomeActivity` predictive back callback persists. | `supportsPredictiveBackApi(34)` true; callback registered; clean Home never finishes. | `supportsSystemPhotoPicker(34)` true; `ACTION_PICK_IMAGES` with `ACTION_OPEN_DOCUMENT` fallback. | `supportsThemedIcons(34)` true; launcher/user opt-in. Local B&W icons and `ShortcutPinHelper.requestPinShortcut` remain the zero-permission path; no Shizuku or overlay permission. | WallpaperColors hints true; static live wallpaper only; `IconRenderMath` cache budget clamps to 2..8 MB (heap/24), evicted on trim/destroy after clearing view bindings. | Not enforced (`requiresEdgeToEdge(34, 36)` false); opt-in insets pattern still applies. | Not target-enforced yet; 600dp centered layout and phone/tablet wallpaper bounds tests on large profiles. |
+| API 35 / Android 15 | `ROLE_HOME` supported; Home role request and settings fallbacks live in `SystemSettingsNavigator`. | `supportsPredictiveBackApi(35)` true; OnBackInvokedCallback path active. | `supportsSystemPhotoPicker(35)` true; Photo Picker with Open Document fallback. | `supportsThemedIcons(35)` true (user opt-in); `supportsAutoForcedThemedIcons(35)` false. Adaptive monochrome layer and local grayscale renderer remain. | WallpaperColors hints true; live wallpaper static render only; hint bitmask 1/2 and scrim clamp 0..217 verified by `WallpaperMathTest`. | Enforced for apps targeting 35+; MonoUI targets 36, so `requiresEdgeToEdge(35, 36)` is true. `MainActivity`/`MonoHomeActivity` consume non-cumulative `WindowInsets.Type.systemBars()` (and `ime()` in Home); below 35 code opts in with `setDecorFitsSystemWindows(false)`. | Not yet enforced by the API 36 large-screen rule; 600dp adaptive layout ready and tested with emulator `wm size`/`wm density`. |
+| API 36 / Android 16 | `ROLE_HOME` supported; same `MonoHomeActivity` launcher and role fallbacks; predictive back callback active (`supportsPredictiveBackApi(36)` true). | OnBackInvokedCallback registered; `enableOnBackInvokedCallback="true"` matches platform default; never `finish()` on Home back. | `supportsSystemPhotoPicker(36)` true; Photo Picker primary, Open Document fallback. | `supportsThemedIcons(36)` true; `supportsAutoForcedThemedIcons(36)` true for Android 16 QPR2+/17 auto-generated third-party themed icons. Keep `monochrome` adaptive layer and local `TEXT_ONLY`/grayscale icon modes; no privileged toggle. | WallpaperColors hints true; static live wallpaper + optional app-private `live_bw_wallpaper.png` decoded/render off-main; no polling or foreground service. | Enforced for target 35+ (target 36); non-cumulative system-bars/ime insets required, no fixed padding hacks. | Enforced for target 36+ at 600dp and above (`enforcesLargeScreenResizability(36, 36)` true); orientation/resizability restrictions ignored. Both activities cap/center at 600dp; wallpaper output preserves natural tablet aspect capped at 3840px. |
+| API 37 / Android 17 | `ROLE_HOME` supported; same launcher/role fallbacks; predictive back callback active. | OnBackInvokedCallback registered; clean Home back never finishes. | `supportsSystemPhotoPicker(37)` true; Photo Picker primary with Open Document fallback. | `supportsThemedIcons(37)` true and `supportsAutoForcedThemedIcons(37)` true; auto-generation continues. Local grayscale renderer and monochrome layer remain. | WallpaperColors hints true (API 27+ contract); static live wallpaper only; seed/hint/scrim constants remain locked by `WallpaperMathTest`. | Enforced for target 35+ (target 36); non-cumulative insets in both activities. | 600dp+ resizability enforced with target 36+; both activities 600dp centered; test tablets/foldables. |
 
-## Monet JSON key rules
+## OS-owned Monet key knowledge (reference only, never written)
 
-- The four managed color keys across the API are `system_palette`, `accent_color`, `theme_style`, and `color_source`. `stripColorKeys` removes all four managed color keys and updates `_applied_timestamp`; unrelated OEM keys (fonts, icon shapes, nested objects, numbers, booleans, JSON nulls, Samsung/Nothing/Pixel/Motorola extra keys) are preserved verbatim.
-- API 31-32 (Android 12/12L): `mergeForApi` writes `system_palette` and `accent_color` with the same normalized 6-char hex, `color_source=preset`, and timestamp, removing `theme_style`. Mono state requires `isMonochromeActiveForApi(..., 31|32, true)` plus neutral grayscale legacy palette/accent; chromatic palettes stay inactive even with mono intent.
-- API 33 (Android 13): `mergeForApi` resolves effective style via `ApiCapabilities.resolveEffectiveStyle` (MONOCHROMATIC -> SPRITZ), writes `system_palette`, `theme_style`, `color_source=preset`, and timestamp, and removes legacy `accent_color`. Mono state requires mono intent + `color_source=preset` + stored `SPRITZ`; explicit SPRITZ without intent is inactive.
-- API 34-37 (Android 14-17): `MONOCHROMATIC` is allowed natively; `mergeForApi` writes `system_palette`, `theme_style`, `color_source=preset`, timestamp, and removes legacy `accent_color`; preserve unrelated keys. Mono state requires stored `MONOCHROMATIC` (`isMonochromeActiveForApi` ignores the legacy/API33 intent flag on API 34+).
-- Live signatures: `ThemeJsonMerger.merge(String, String, ThemeStyle, long)` (compatibility path that preserves existing behavior/tests) and `mergeForApi(String existingJson, String hexColor, ThemeStyle style, long timestampMillis, int sdkInt)`; never read `Build.VERSION.SDK_INT` inside the pure-Java merger. `ThemeEngine.applyTheme` passes `Build.VERSION.SDK_INT` and persists last-applied plus `PresetStore` mono intent.
-- Live literals: `KEY_SYSTEM_PALETTE = "android.theme.customization.system_palette"`, `KEY_ACCENT_COLOR = "android.theme.customization.accent_color"`, `KEY_THEME_STYLE = "android.theme.customization.theme_style"`, `KEY_COLOR_SOURCE = "android.theme.customization.color_source"`, `KEY_TIMESTAMP = "_applied_timestamp"`. The merger writes `color_source` = `preset`.
-- Samsung One UI and other OEMs can ignore or override AOSP-style `theme_customization_overlay_packages`; use `references/oem-quirks.md` via live `OemProfile` hints and never claim a write succeeded without verifying the surface.
+MonoUI v1.3.0 does not write `theme_customization_overlay_packages` or any
+SystemUI theme setting; there is no privileged settings permission, Shizuku
+bridge, or settings JSON writer in the app. Use these OS facts only to explain
+OEM behavior and avoid false promises:
 
-## Live MonoUI anchors
-
-- `app/src/main/java/com/monoui/app/core/ApiCapabilities.java` and `app/src/test/java/com/monoui/app/core/ApiCapabilitiesTest.java`: pure capability flags, style resolution, available style lists.
-- `app/src/main/java/com/monoui/app/core/OemProfile.java` and `app/src/test/java/com/monoui/app/core/OemProfileTest.java`: pure OEM detection, ordered shortcut packages, truthful compatibility notes, Shizuku setup tips.
-- `app/src/main/java/com/monoui/app/core/ThemeJsonMerger.java`, `PresetStore.java`, `ThemeEngine.java`, and `app/src/test/java/com/monoui/app/core/ThemeJsonMergerTest.java`: tier-aware merge/strip, four managed color keys, unknown-key preservation, mono-intent state, backup/restore.
-- `app/src/main/java/com/monoui/app/MainActivity.java`, `ui/WallpaperSectionView.java`, `ui/IconThemeSectionView.java`, `ui/OnboardingView.java`, `ui/UiFactory.java`: responsive 600dp centered layout, version/OEM UI, photo picker (`ACTION_PICK_IMAGES` API 33+ / `ACTION_OPEN_DOCUMENT` API 31-32), B&W icons controls and OEM onboarding tips, state persistence, insets.
-- `app/src/main/java/com/monoui/app/core/WallpaperEngine.java`, `WallpaperMath.java`, `ui/PreviewCard.java`: background software ImageDecoder B&W pipeline, zero-asset procedural wallpapers, live backdrop preview.
-- `app/src/main/java/com/monoui/app/core/IconThemeEngine.java`, `IconCommandParser.java`, `grant/ShizukuGranter.java`, `grant/ShizukuGrantService.java`, `core/CommandRunner.java`: launcher detection, guarded Shizuku `setThemedIcons`, anti-false-positive parser, OEM `ACTION_SET_WALLPAPER`/settings fallback.
-- `app/src/main/java/com/monoui/app/tiles/MonoThemeTileService.java` and `GrayscaleTileService.java`: API 34+ `PendingIntent` tile launch guard and tier-consistent Mono tile toggling.
-- `app/src/main/res/values/themes.xml`: `android:Theme.DeviceDefault.DayNight`, transparent status/navigation bars.
-- `app/src/main/res/mipmap-anydpi/ic_launcher.xml`: adaptive icon with `monochrome` layer referencing `@drawable/ic_launcher_monochrome`.
+- API 31-32 (Android 12/12L): AOSP SystemUI theme customization historically
+  used `system_palette` plus legacy `accent_color` and did not consume
+  `theme_style`; `MONOCHROMATIC` is not available there.
+- API 33 (Android 13): `theme_style` becomes available; AOSP maps a monochrome
+  request to `SPRITZ` rather than native `MONOCHROMATIC`, and legacy
+  `accent_color` is ignored.
+- API 34-37 (Android 14-17): native `MONOCHROMATIC` is available in
+  `theme_style`; Samsung One UI and other OEMs can ignore or override AOSP
+  values, and `accent_color` is no longer the active path.
+- MonoUI's only OS-facing color influence is the optional static live wallpaper
+  color seed through `WallpaperColors` hints (1 = supports dark text on a light
+  background, 2 = supports dark theme on a dark background). Some OEM Monet
+  engines ignore pure grey/black/white seeds and fall back to a muted blue;
+  color changes often need a screen off/on cycle. `OemProfile.getLiveWallpaperColorNote`
+  exposes this caveat truthfully.
 
 ## Live ApiCapabilities gates (present and tested)
 
-`ApiCapabilities` and `OemProfile` are live pure-Java classes with zero Android imports, explicit `sdkInt`/string arguments, and JVM tests covering API 31-37. Compatibility aliases match the canonical names.
+`ApiCapabilities` and `OemProfile` are live pure-Java classes with zero Android
+imports, explicit `sdkInt`/string arguments, and JVM tests covering API 31-37.
+`ApiCapabilities.MIN_SUPPORTED_SDK = 31` and `MAX_TESTED_SDK = 37`.
 
 | Live ApiCapabilities API | Rule | Required tests |
 | :--- | :--- | :--- |
-| `supportsThemeStyle(int sdkInt)` | True at API 33 and above; false at API 31-32. | Boundaries 32 false, 33 true. |
-| `supportsMonochromaticStyle(int sdkInt)` / alias `supportsMonochromeStyle` | True at API 34 and above; false at API 31-33. | Boundaries 33 false, 34 true, 37 true. |
-| `requiresLegacyAccentKey(int sdkInt)` | True at API 31-32; false at API 33+. | Boundaries 32 true, 33 false. |
-| `supportsSystemPhotoPicker(int sdkInt)` / alias `supportsPhotoPicker` | True at API 33 and above; false at API 31-32. | Boundaries 32 false, 33 true. |
-| `supportsThemedIcons(int sdkInt)` | Supported from API 33; opt-in at 33-35, launcher auto-generation on Android 16 QPR2+ and API 37. | Boundaries 32 false, 33 true, 36/37 true. |
-| `supportsAutoForcedThemedIcons(int sdkInt)` | True at API 36 and above. | Boundaries 35 false, 36 true, 37 true. |
-| `requiresTilePendingIntent(int sdkInt)` / alias `usesPendingIntentTileLaunch` | True at API 34 and above; Intent overload at API 31-33. | Boundaries 33 false, 34 true. |
-| `requiresEdgeToEdge(int sdkInt, int targetSdk)` | True when sdkInt is 35+ and targetSdk is 35+; live target 36 is enforced on API 35-37. | API 34 false, API 35 with target 35 true, API 35 with target 34 false. |
-| `enforcesLargeScreenResizability(int sdkInt, int targetSdk)` | True when sdkInt is 36+ and targetSdk is 36+ at 600dp+. | API 35 false, API 36 with target 36 true, API 37 true. |
-| `resolveEffectiveStyle(ThemeStyle, int sdkInt)` | API 31-32 TONAL_SPOT; API 33 MONOCHROMATIC/null -> SPRITZ; API 34+ requested or MONOCHROMATIC for null. | Explicit tier-boundary tests in `ApiCapabilitiesTest`. |
-| `availableStyles(int sdkInt)` | Empty at API 31-32; four styles without MONOCHROMATIC at API 33; all five at API 34+. | `ApiCapabilitiesTest`. |
-| `OemProfile` | Pure-Java vendor classification from manufacturer/brand with safe GENERIC default; drives hints/fallbacks, never a hardcoded single-phone feature branch. | Unknown vendor falls back safely; known vendors map to documented rows in `references/oem-quirks.md`. |
+| `supportsSystemPhotoPicker(int sdkInt)` | True at API 33 and above; false at API 31-32. | Boundaries 32 false, 33 true. |
+| `supportsThemedIcons(int sdkInt)` | True at API 33 and above (launcher/user opt-in at 33-35, auto-force awareness at 36+). | Boundaries 32 false, 33 true. |
+| `supportsAutoForcedThemedIcons(int sdkInt)` | True at API 36 and above (Android 16 QPR2+/17 auto-generates third-party themed icons). | Boundaries 35 false, 36 true, 37 true. |
+| `supportsPredictiveBackApi(int sdkInt)` | True at API 33 and above; `OnBackInvokedCallback` path in `MonoHomeActivity`. | Boundaries 32 false, 33 true. |
+| `supportsWallpaperColorHints(int sdkInt)` | True at API 27 and above; always true across API 31-37. | API 26 false, API 31 true, API 37 true. |
+| `supportsRoleHome(int sdkInt)` | True at API 29 and above; always true across API 31-37. | API 28 false, API 31 true, API 37 true. |
+| `requiresEdgeToEdge(int sdkInt, int targetSdk)` | True when both sdkInt and targetSdk are 35+; live target 36 is enforced on API 35-37. | API 34 false, API 35 with target 35 true, API 35 with target 34 false. |
+| `enforcesLargeScreenResizability(int sdkInt, int targetSdk)` | True when both sdkInt and targetSdk are 36+ at 600dp and above. | API 35 false, API 36 with target 36 true, API 37 true. |
+| `OemProfile` | Pure-Java vendor classification from manufacturer/brand with safe `GENERIC` default; drives ordered style packages, grayscale guidance, and honest live wallpaper color notes; never a hardcoded single-phone feature branch. | Unknown vendor falls back safely; known vendors map to `references/oem-quirks.md`. |
+
+## Live MonoUI anchors
+
+- `app/src/main/java/com/monoui/app/core/ApiCapabilities.java` and
+  `app/src/test/java/com/monoui/app/core/ApiCapabilitiesTest.java`: pure
+  capability flags, API 31-37 boundaries, no Android imports.
+- `app/src/main/java/com/monoui/app/core/OemProfile.java` and
+  `app/src/test/java/com/monoui/app/core/OemProfileTest.java`: pure OEM
+  detection, ordered shortcut packages, grayscale guidance, live Monet caveat.
+- `app/src/main/java/com/monoui/app/core/WallpaperMath.java`,
+  `ColorMath.java`, and `app/src/test/java/com/monoui/app/core/WallpaperMathTest.java`:
+  matrices, crop, sampling, noise, LiveColorSeed hints 1/2, scrim clamp 0..217.
+- `app/src/main/java/com/monoui/app/core/SystemSettingsNavigator.java`:
+  `ROLE_HOME` request and `ACTION_HOME_SETTINGS`/`ACTION_SETTINGS` fallback;
+  Color Correction literal action behind resolve/try-catch then Accessibility,
+  Display, Settings; OEM wallpaper packages then `ACTION_SET_WALLPAPER` then
+  `ACTION_DISPLAY_SETTINGS`; `ACTION_CHANGE_LIVE_WALLPAPER` plus
+  `EXTRA_LIVE_WALLPAPER_COMPONENT` then `ACTION_LIVE_WALLPAPER_CHOOSER` then
+  `ACTION_SET_WALLPAPER`; App Info details settings.
+- `app/src/main/java/com/monoui/app/MainActivity.java` and
+  `MonoHomeActivity.java`: 600dp centered layout, non-cumulative insets, state
+  preservation across rotation/recreation, predictive-back callback in
+  `MonoHomeActivity`, favorites cap 6, searchable drawer.
+- `app/src/main/java/com/monoui/app/wallpaper/MonoLiveWallpaperService.java`:
+  `BIND_WALLPAPER` static renderer, zero polling/animation loops,
+  `onComputeColors()` `WallpaperColors` hints, `notifyColorsChanged()` in
+  try/catch, Canvas unlock and bitmap recycle in `finally`.
+- `app/src/main/java/com/monoui/app/core/IconGrayscaleRenderer.java` and
+  `IconRenderMath.java`: off-main icon rendering, LruCache 2..8 MB budget,
+  styles, shortcut id, badge contrast, Unicode-safe initial.
+- `app/src/main/res/values/themes.xml`: `android:Theme.DeviceDefault.DayNight`,
+  transparent status/navigation bars; `Theme.MonoUI.Home` for the HOME launcher.
+- `app/src/main/res/mipmap-anydpi/ic_launcher.xml`: adaptive icon with
+  `monochrome` layer referencing `@drawable/ic_launcher_monochrome`;
+  `app/src/main/res/xml/mono_live_wallpaper.xml`: wallpaper service metadata.

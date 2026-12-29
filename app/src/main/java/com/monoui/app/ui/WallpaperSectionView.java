@@ -12,6 +12,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.monoui.app.core.OemProfile;
 import com.monoui.app.core.WallpaperMath;
 
 import java.util.ArrayList;
@@ -20,9 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Programmatic AMOLED B&W Wallpaper Studio card: gallery photo picker, four filter
- * presets, four zero-asset procedural swatches, wallpaper target chips, and a
- * double-tap-guarded Apply button. State is owned by the view and exposed for
- * Activity persistence; all bitmap work is delegated to WallpaperEngine.
+ * presets, four zero-asset procedural swatches, wallpaper target chips, a
+ * double-tap-guarded static Apply button, and the live B&W wallpaper palette seed
+ * subsection. All bitmap work is delegated to WallpaperEngine / the live service.
  */
 public final class WallpaperSectionView extends LinearLayout {
 
@@ -32,6 +33,8 @@ public final class WallpaperSectionView extends LinearLayout {
         void onSelectionChanged();
 
         void onApplyRequested();
+
+        void onSetLiveWallpaperRequested();
     }
 
     public static final int REQUEST_PICK_PHOTO = 5201;
@@ -48,6 +51,11 @@ public final class WallpaperSectionView extends LinearLayout {
     private static final float PILL_PADDING_V_DP = 10f;
     private static final float DISABLED_ALPHA = 0.35f;
     private static final float NOTE_TOP_DP = 10f;
+    private static final float SWATCH_SIZE_DP = 16f;
+    private static final float SWATCH_RADIUS_DP = 4f;
+    private static final float SWATCH_STROKE_DP = 1f;
+    private static final float SWATCH_DRAWABLE_GAP_DP = 6f;
+    private static final float CHIP_TEXT_SP = 12f;
 
     private static final String[] FILTER_LABELS = {
         "True Grayscale", "Noir", "OLED Dimmed", "Soft Matte"
@@ -73,36 +81,51 @@ public final class WallpaperSectionView extends LinearLayout {
         WallpaperMath.WallpaperTarget.HOME,
         WallpaperMath.WallpaperTarget.LOCK
     };
+    private static final WallpaperMath.LiveColorSeed[] LIVE_SEED_VALUES = {
+        WallpaperMath.LiveColorSeed.PURE_DARK,
+        WallpaperMath.LiveColorSeed.SOFT_SLATE,
+        WallpaperMath.LiveColorSeed.WARM_ASH,
+        WallpaperMath.LiveColorSeed.MONO_LIGHT
+    };
 
     private final Listener listener;
     private final AtomicBoolean applyInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean liveApplyInFlight = new AtomicBoolean(false);
     private final List<TextView> filterChips = new ArrayList<>();
     private final List<TextView> proceduralChips = new ArrayList<>();
     private final List<TextView> targetChips = new ArrayList<>();
+    private final List<TextView> liveSeedChips = new ArrayList<>();
     private final TextView photoStatus;
     private final TextView clearPhotoButton;
     private final Button applyButton;
+    private final Button liveButton;
+    private final TextView liveNote;
 
     private Uri pickedUri;
     private WallpaperMath.BwFilterPreset selectedFilter = WallpaperMath.BwFilterPreset.TRUE_GRAYSCALE;
     private WallpaperMath.ProceduralStyle selectedProcedural =
         WallpaperMath.ProceduralStyle.PURE_AMOLED;
     private WallpaperMath.WallpaperTarget selectedTarget = WallpaperMath.WallpaperTarget.BOTH;
+    private WallpaperMath.LiveColorSeed selectedLiveSeed = WallpaperMath.LiveColorSeed.PURE_DARK;
+    private OemProfile.OemFamily oemFamily = OemProfile.OemFamily.GENERIC;
 
     public WallpaperSectionView(Context context) {
-        this(context, null);
+        this(context, null, OemProfile.OemFamily.GENERIC);
     }
 
     public WallpaperSectionView(Context context, Listener listener) {
+        this(context, listener, OemProfile.OemFamily.GENERIC);
+    }
+
+    public WallpaperSectionView(Context context, Listener listener,
+            OemProfile.OemFamily family) {
         super(context);
         this.listener = listener;
+        this.oemFamily = family != null ? family : OemProfile.OemFamily.GENERIC;
         setOrientation(VERTICAL);
         setBackground(UiFactory.surfaceCard(context));
-        setPadding(
-            UiFactory.dp(context, CARD_PADDING_DP),
-            UiFactory.dp(context, CARD_PADDING_DP),
-            UiFactory.dp(context, CARD_PADDING_DP),
-            UiFactory.dp(context, CARD_PADDING_DP));
+        int cardPadding = UiFactory.dp(context, CARD_PADDING_DP);
+        setPadding(cardPadding, cardPadding, cardPadding, cardPadding);
 
         TextView title = UiFactory.text(context, "B&W Wallpaper", UiFactory.COLOR_TEXT, 15f, true);
         addView(title);
@@ -139,7 +162,8 @@ public final class WallpaperSectionView extends LinearLayout {
 
         clearPhotoButton = UiFactory.chip(context, "Clear Photo");
         clearPhotoButton.setBackground(UiFactory.roundedStroke(
-            context, UiFactory.COLOR_SURFACE, UiFactory.COLOR_BORDER, 1f, PILL_RADIUS_DP));
+            context, UiFactory.COLOR_SURFACE, UiFactory.COLOR_BORDER,
+            SWATCH_STROKE_DP, PILL_RADIUS_DP));
         clearPhotoButton.setTextColor(UiFactory.COLOR_TEXT_SECONDARY);
         clearPhotoButton.setPadding(
             UiFactory.dp(context, PILL_PADDING_H_DP),
@@ -165,7 +189,8 @@ public final class WallpaperSectionView extends LinearLayout {
         addView(photoRow);
 
         photoStatus = UiFactory.text(
-            context, "No photo selected - procedural mode", UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
+            context, "No photo selected - procedural mode",
+            UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
         photoStatus.setLineSpacing(0f, 1.2f);
         LayoutParams statusParams = new LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -174,33 +199,46 @@ public final class WallpaperSectionView extends LinearLayout {
         addView(photoStatus);
 
         addSectionCaption(context, "PHOTO B&W FILTER");
-        addChipRow(context, FILTER_LABELS, (index) -> {
-            selectedFilter = FILTER_VALUES[index];
-            updateChipSelection(filterChips, index);
-            if (listener != null) {
-                listener.onSelectionChanged();
+        addChipRow(context, FILTER_LABELS, new ChipSelectionListener() {
+            @Override
+            public void onSelected(int index) {
+                selectedFilter = FILTER_VALUES[index];
+                updateChipSelection(filterChips, index);
+                if (listener != null) {
+                    listener.onSelectionChanged();
+                }
             }
         }, filterChips, null);
 
         addSectionCaption(context, "PROCEDURAL AMOLED WALLPAPER");
-        addChipRow(context, PROCEDURAL_LABELS, (index) -> {
-            selectedProcedural = PROCEDURAL_VALUES[index];
-            updateChipSelection(proceduralChips, index);
-            if (listener != null) {
-                listener.onSelectionChanged();
+        GradientDrawable[] proceduralSwatches = new GradientDrawable[PROCEDURAL_VALUES.length];
+        for (int i = 0; i < PROCEDURAL_VALUES.length; i++) {
+            proceduralSwatches[i] = createSwatchDrawable(context, PROCEDURAL_VALUES[i]);
+        }
+        addChipRow(context, PROCEDURAL_LABELS, new ChipSelectionListener() {
+            @Override
+            public void onSelected(int index) {
+                selectedProcedural = PROCEDURAL_VALUES[index];
+                updateChipSelection(proceduralChips, index);
+                if (listener != null) {
+                    listener.onSelectionChanged();
+                }
             }
-        }, proceduralChips, PROCEDURAL_VALUES);
+        }, proceduralChips, proceduralSwatches);
 
         addSectionCaption(context, "APPLY TO");
-        addChipRow(context, TARGET_LABELS, (index) -> {
-            selectedTarget = TARGET_VALUES[index];
-            updateChipSelection(targetChips, index);
-            if (listener != null) {
-                listener.onSelectionChanged();
+        addChipRow(context, TARGET_LABELS, new ChipSelectionListener() {
+            @Override
+            public void onSelected(int index) {
+                selectedTarget = TARGET_VALUES[index];
+                updateChipSelection(targetChips, index);
+                if (listener != null) {
+                    listener.onSelectionChanged();
+                }
             }
         }, targetChips, null);
 
-        applyButton = UiFactory.primaryButton(context, "Apply B&W Wallpaper");
+        applyButton = UiFactory.primaryButton(context, "Apply Static B&W Wallpaper");
         LayoutParams applyParams = new LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         applyParams.topMargin = UiFactory.dp(context, BUTTON_TOP_DP);
@@ -219,7 +257,7 @@ public final class WallpaperSectionView extends LinearLayout {
 
         TextView note = UiFactory.text(
             context,
-            "Uses SET_WALLPAPER only - your active MonoUI theme stays untouched.",
+            "Uses SET_WALLPAPER only - your launcher and apps stay untouched.",
             UiFactory.COLOR_TEXT_SECONDARY, 11f, false);
         note.setLineSpacing(0f, 1.2f);
         LayoutParams noteParams = new LayoutParams(
@@ -228,10 +266,54 @@ public final class WallpaperSectionView extends LinearLayout {
         note.setLayoutParams(noteParams);
         addView(note);
 
+        addSectionCaption(context, "LIVE B&W WALLPAPER (CUSTOM PALETTE COLORS)");
+        GradientDrawable[] seedSwatches = new GradientDrawable[LIVE_SEED_VALUES.length];
+        String[] seedLabels = new String[LIVE_SEED_VALUES.length];
+        for (int i = 0; i < LIVE_SEED_VALUES.length; i++) {
+            seedSwatches[i] = createSeedSwatchDrawable(context, LIVE_SEED_VALUES[i]);
+            seedLabels[i] = LIVE_SEED_VALUES[i].label;
+        }
+        addChipRow(context, seedLabels, new ChipSelectionListener() {
+            @Override
+            public void onSelected(int index) {
+                selectedLiveSeed = LIVE_SEED_VALUES[index];
+                updateChipSelection(liveSeedChips, index);
+                if (listener != null) {
+                    listener.onSelectionChanged();
+                }
+            }
+        }, liveSeedChips, seedSwatches);
+
+        liveNote = UiFactory.infoPill(
+            context, OemProfile.getLiveWallpaperColorNote(oemFamily));
+        LayoutParams liveNoteParams = new LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        liveNoteParams.topMargin = UiFactory.dp(context, CHIP_TOP_DP);
+        liveNote.setLayoutParams(liveNoteParams);
+        addView(liveNote);
+
+        liveButton = UiFactory.primaryButton(context, "Set Live B&W Wallpaper");
+        LayoutParams liveButtonParams = new LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        liveButtonParams.topMargin = UiFactory.dp(context, NOTE_TOP_DP);
+        liveButton.setLayoutParams(liveButtonParams);
+        liveButton.setOnClickListener(view -> {
+            if (!tryBeginLiveApply()) {
+                return;
+            }
+            if (listener != null) {
+                listener.onSetLiveWallpaperRequested();
+            } else {
+                finishLiveApply();
+            }
+        });
+        addView(liveButton);
+
         setPickedUri(null);
         updateChipSelection(filterChips, 0);
         updateChipSelection(proceduralChips, 0);
         updateChipSelection(targetChips, 0);
+        updateChipSelection(liveSeedChips, 0);
     }
 
     public boolean tryBeginApply() {
@@ -245,6 +327,19 @@ public final class WallpaperSectionView extends LinearLayout {
     public void finishApply() {
         applyInFlight.set(false);
         setApplyBusy(false);
+    }
+
+    public boolean tryBeginLiveApply() {
+        if (!liveApplyInFlight.compareAndSet(false, true)) {
+            return false;
+        }
+        setLiveBusy(true);
+        return true;
+    }
+
+    public void finishLiveApply() {
+        liveApplyInFlight.set(false);
+        setLiveBusy(false);
     }
 
     public Uri getPickedUri() {
@@ -263,17 +358,53 @@ public final class WallpaperSectionView extends LinearLayout {
         return selectedTarget;
     }
 
+    public WallpaperMath.LiveColorSeed getSelectedLiveSeed() {
+        return selectedLiveSeed;
+    }
+
     public void setPickedUri(Uri uri) {
         pickedUri = uri;
         photoStatus.setText(photoStatusFor(uri));
         if (uri == null) {
             clearPhotoButton.setEnabled(false);
             clearPhotoButton.setAlpha(DISABLED_ALPHA);
+            clearPhotoButton.setClickable(false);
         } else {
             clearPhotoButton.setEnabled(true);
             clearPhotoButton.setAlpha(1f);
+            clearPhotoButton.setClickable(true);
         }
-        clearPhotoButton.setClickable(uri != null);
+    }
+
+    public void setSelectedFilter(WallpaperMath.BwFilterPreset filter) {
+        selectedFilter = filter != null
+            ? filter : WallpaperMath.BwFilterPreset.TRUE_GRAYSCALE;
+        updateChipSelection(filterChips, indexOfFilter(selectedFilter));
+    }
+
+    public void setSelectedProceduralStyle(WallpaperMath.ProceduralStyle style) {
+        selectedProcedural = style != null
+            ? style : WallpaperMath.ProceduralStyle.PURE_AMOLED;
+        updateChipSelection(proceduralChips, indexOfProcedural(selectedProcedural));
+    }
+
+    public void setSelectedTarget(WallpaperMath.WallpaperTarget target) {
+        selectedTarget = target != null
+            ? target : WallpaperMath.WallpaperTarget.BOTH;
+        updateChipSelection(targetChips, indexOfTarget(selectedTarget));
+    }
+
+    public void setSelectedLiveSeed(WallpaperMath.LiveColorSeed seed) {
+        selectedLiveSeed = seed != null
+            ? seed : WallpaperMath.LiveColorSeed.PURE_DARK;
+        updateChipSelection(liveSeedChips, indexOfSeed(selectedLiveSeed));
+    }
+
+    public void setOemFamily(OemProfile.OemFamily family) {
+        oemFamily = family != null ? family : OemProfile.OemFamily.GENERIC;
+        if (liveNote != null) {
+            liveNote.setText(OemProfile.getLiveWallpaperColorNote(oemFamily));
+        }
     }
 
     /**
@@ -281,34 +412,27 @@ public final class WallpaperSectionView extends LinearLayout {
      */
     public void setState(Uri uri, WallpaperMath.BwFilterPreset filter,
             WallpaperMath.ProceduralStyle procedural, WallpaperMath.WallpaperTarget target) {
-        selectedFilter = filter != null ? filter : WallpaperMath.BwFilterPreset.TRUE_GRAYSCALE;
-        selectedProcedural =
-            procedural != null ? procedural : WallpaperMath.ProceduralStyle.PURE_AMOLED;
-        selectedTarget = target != null ? target : WallpaperMath.WallpaperTarget.BOTH;
-        int filterIndex = 0;
-        for (int i = 0; i < FILTER_VALUES.length; i++) {
-            if (FILTER_VALUES[i] == selectedFilter) {
-                filterIndex = i;
-                break;
-            }
-        }
-        int proceduralIndex = 0;
-        for (int i = 0; i < PROCEDURAL_VALUES.length; i++) {
-            if (PROCEDURAL_VALUES[i] == selectedProcedural) {
-                proceduralIndex = i;
-                break;
-            }
-        }
-        int targetIndex = 0;
-        for (int i = 0; i < TARGET_VALUES.length; i++) {
-            if (TARGET_VALUES[i] == selectedTarget) {
-                targetIndex = i;
-                break;
-            }
-        }
-        updateChipSelection(filterChips, filterIndex);
-        updateChipSelection(proceduralChips, proceduralIndex);
-        updateChipSelection(targetChips, targetIndex);
+        setState(uri, filter, procedural, target, WallpaperMath.LiveColorSeed.PURE_DARK);
+    }
+
+    /**
+     * Restores persisted selection state including the live seed without callbacks.
+     */
+    public void setState(Uri uri, WallpaperMath.BwFilterPreset filter,
+            WallpaperMath.ProceduralStyle procedural, WallpaperMath.WallpaperTarget target,
+            WallpaperMath.LiveColorSeed liveSeed) {
+        selectedFilter = filter != null
+            ? filter : WallpaperMath.BwFilterPreset.TRUE_GRAYSCALE;
+        selectedProcedural = procedural != null
+            ? procedural : WallpaperMath.ProceduralStyle.PURE_AMOLED;
+        selectedTarget = target != null
+            ? target : WallpaperMath.WallpaperTarget.BOTH;
+        selectedLiveSeed = liveSeed != null
+            ? liveSeed : WallpaperMath.LiveColorSeed.PURE_DARK;
+        updateChipSelection(filterChips, indexOfFilter(selectedFilter));
+        updateChipSelection(proceduralChips, indexOfProcedural(selectedProcedural));
+        updateChipSelection(targetChips, indexOfTarget(selectedTarget));
+        updateChipSelection(liveSeedChips, indexOfSeed(selectedLiveSeed));
         setPickedUri(uri);
     }
 
@@ -318,6 +442,50 @@ public final class WallpaperSectionView extends LinearLayout {
         }
         applyButton.setEnabled(!busy);
         applyButton.setAlpha(busy ? DISABLED_ALPHA : 1f);
+    }
+
+    private void setLiveBusy(boolean busy) {
+        if (liveButton == null) {
+            return;
+        }
+        liveButton.setEnabled(!busy);
+        liveButton.setAlpha(busy ? DISABLED_ALPHA : 1f);
+    }
+
+    private static int indexOfFilter(WallpaperMath.BwFilterPreset value) {
+        for (int i = 0; i < FILTER_VALUES.length; i++) {
+            if (FILTER_VALUES[i] == value) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static int indexOfProcedural(WallpaperMath.ProceduralStyle value) {
+        for (int i = 0; i < PROCEDURAL_VALUES.length; i++) {
+            if (PROCEDURAL_VALUES[i] == value) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static int indexOfTarget(WallpaperMath.WallpaperTarget value) {
+        for (int i = 0; i < TARGET_VALUES.length; i++) {
+            if (TARGET_VALUES[i] == value) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static int indexOfSeed(WallpaperMath.LiveColorSeed value) {
+        for (int i = 0; i < LIVE_SEED_VALUES.length; i++) {
+            if (LIVE_SEED_VALUES[i] == value) {
+                return i;
+            }
+        }
+        return 0;
     }
 
     private void addSectionCaption(Context context, String text) {
@@ -332,7 +500,7 @@ public final class WallpaperSectionView extends LinearLayout {
     }
 
     private void addChipRow(Context context, String[] labels, final ChipSelectionListener selection,
-            final List<TextView> targetList, WallpaperMath.ProceduralStyle[] swatchStyles) {
+            final List<TextView> targetList, GradientDrawable[] swatches) {
         HorizontalScrollView scroll = new HorizontalScrollView(context);
         scroll.setHorizontalScrollBarEnabled(false);
         LayoutParams scrollParams = new LayoutParams(
@@ -349,11 +517,10 @@ public final class WallpaperSectionView extends LinearLayout {
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView chip = UiFactory.chip(context, labels[i]);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(context, 12f));
-            if (swatchStyles != null && i < swatchStyles.length) {
-                GradientDrawable swatch = createSwatchDrawable(context, swatchStyles[i]);
-                chip.setCompoundDrawables(swatch, null, null, null);
-                chip.setCompoundDrawablePadding(UiFactory.dp(context, 6f));
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(context, CHIP_TEXT_SP));
+            if (swatches != null && i < swatches.length && swatches[i] != null) {
+                chip.setCompoundDrawablesRelative(swatches[i], null, null, null);
+                chip.setCompoundDrawablePadding(UiFactory.dp(context, SWATCH_DRAWABLE_GAP_DP));
             }
             LayoutParams chipParams = new LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -377,10 +544,10 @@ public final class WallpaperSectionView extends LinearLayout {
     private static GradientDrawable createSwatchDrawable(
             Context context, WallpaperMath.ProceduralStyle style) {
         GradientDrawable swatch = new GradientDrawable();
-        int size = UiFactory.dp(context, 16f);
+        int size = UiFactory.dp(context, SWATCH_SIZE_DP);
         swatch.setBounds(0, 0, size, size);
-        swatch.setCornerRadius(UiFactory.dp(context, 4f));
-        int stroke = UiFactory.dp(context, 1f);
+        swatch.setCornerRadius(UiFactory.dp(context, SWATCH_RADIUS_DP));
+        int stroke = UiFactory.dp(context, SWATCH_STROKE_DP);
         switch (style) {
             case MINIMAL_GRID:
                 swatch.setColor(0xFF1A1A1A);
@@ -403,6 +570,21 @@ public final class WallpaperSectionView extends LinearLayout {
                 swatch.setStroke(stroke, 0xFF666666);
                 break;
         }
+        return swatch;
+    }
+
+    private static GradientDrawable createSeedSwatchDrawable(
+            Context context, WallpaperMath.LiveColorSeed seed) {
+        GradientDrawable swatch = new GradientDrawable();
+        int size = UiFactory.dp(context, SWATCH_SIZE_DP);
+        swatch.setBounds(0, 0, size, size);
+        swatch.setCornerRadius(UiFactory.dp(context, SWATCH_RADIUS_DP));
+        swatch.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+        swatch.setColors(new int[] {
+            seed.primaryArgb, seed.secondaryArgb, seed.tertiaryArgb
+        });
+        swatch.setStroke(
+            UiFactory.dp(context, SWATCH_STROKE_DP), 0xFF6A6A6A);
         return swatch;
     }
 

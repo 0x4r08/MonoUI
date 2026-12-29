@@ -34,7 +34,7 @@ python3 scripts/app_launcher.py --launch com.monoui.app
 python3 scripts/screen_mapper.py
 
 # 4. Tap a button by visible text.
-python3 scripts/navigator.py --find-text "Grant via Shizuku" --tap
+python3 scripts/navigator.py --find-text "Wallpaper" --tap
 
 # 5. Type into an EditText.
 python3 scripts/navigator.py --find-class EditText --enter-text "FFFFFF"
@@ -63,8 +63,8 @@ for machine-readable output. Shared ADB helpers live in `scripts/common.py`.
 2. Start or boot the target API 36 AVD; wait for `adb get-state` = `device`.
 3. Build once with JDK 17 on `JAVA_HOME`/`PATH` (see
    `references/emulator-qa-workflow.md` section 1), run
-   `./gradlew testDebugUnitTest lintRelease assembleRelease`, and confirm the
-   release APK exists under `app/build/outputs/apk/release/`.
+   `./gradlew testDebugUnitTest lintRelease assembleRelease bundleRelease`, and
+   confirm the release APK and AAB exist under `app/build/outputs/`.
 4. Install/launch `com.monoui.app` via `app_launcher.py` or
    `scripts/verify_device.sh` when running the full checklist.
 5. Use `screen_mapper.py --json` then `navigator.py` (`--find-*` plus
@@ -80,7 +80,8 @@ for machine-readable output. Shared ADB helpers live in `scripts/common.py`.
   emits machine-readable JSON.
 - **Semantic navigation**: prefer text/resource-id/content-desc over coordinates.
 - **State cleanup**: uninstall/reinstall or `pm clear com.monoui.app` only in
-  deliberate clean-room runs; `pm clear` removes MonoUI's `monoui_prefs` backup.
+  deliberate clean-room runs; `pm clear` removes local `monoui_prefs` state
+  (favorites, icon style, wallpaper/live seed preferences).
 - **Determinism**: use `am start -W` waits, animation scales `0`, and teardown of
   any `wm size`/`wm density` override.
 

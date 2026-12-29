@@ -1,9 +1,12 @@
-# ColorMatrix, Crop, Sampling, and Noise Math Reference
+# ColorMatrix, Crop, Sampling, Noise, Icon, and Live Wallpaper Math Reference
 
-Normative math contract for MonoUI v1.2.0's live Wallpaper Studio
-(`WallpaperMath`, `WallpaperEngine`, `WallpaperSectionView`, and preview
-backdrop code). Any bitmap path in app code must follow these formulas and the
-live `ColorMath` Rec.601 weights; unit tests lock them in `WallpaperMathTest`.
+Normative math contract for MonoUI v1.3.0's live Wallpaper Studio, icon
+grayscale renderer, and static live wallpaper
+(`WallpaperMath`, `WallpaperEngine`, `WallpaperSectionView`, `PreviewCard`,
+`IconGrayscaleRenderer`, `IconRenderMath`, `MonoLiveWallpaperService`). Any
+bitmap path in app code must follow these formulas and the live `ColorMath`
+Rec.601 weights; unit tests lock them in `WallpaperMathTest` and
+`IconRenderMathTest`.
 
 ## 1. Rec.601 luminance
 
@@ -19,6 +22,9 @@ L = 0.299 * R + 0.587 * G + 0.114 * B
 - Live `ColorMathTest` anchors: red `0.299 * 255 = 76.245` rounds to 76
   (`0xFF4C4C4C`), green `0.587 * 255 = 149.685` rounds to 150 (`0xFF969696`),
   blue `0.114 * 255 = 29.07` rounds to 29 (`0xFF1D1D1D`), black 0, white 255.
+- `IconRenderMath.selectBadgeForeground(plateArgb)` reuses
+  `ColorMath.isLightColor` (luminance threshold 128) to return crisp black
+  `0xFF000000` on light plates and white `0xFFFFFFFF` on dark plates.
 
 ## 2. Exact 4x5 ColorMatrix constants
 
@@ -128,6 +134,12 @@ paint.setColorFilter(new ColorMatrixColorFilter(matrix));
 - Never mutate the static float arrays; copy via `new ColorMatrix(array)`.
 - Do not add a second matrix, tint, or alpha row that overwrites alpha.
 - Keep bitmap `Config.ARGB_8888` and software-backed for any later pixel pass.
+- `WallpaperMath.buildGrayscaleColorMatrix` returns a cloned 20-float array for
+  `TRUE_GRAYSCALE`, `NOIR_HIGH_CONTRAST`, `OLED_DIMMED`, and `SOFT_MATTE`;
+  `IconGrayscaleRenderer` applies the same matrices to icon drawables via
+  `ColorMatrixColorFilter` (`MONO_LIGHT`/`TEXT_ONLY` use TRUE_GRAYSCALE,
+  `MONO_DARK` uses TRUE_GRAYSCALE on a dark plate, `MONO_NOIR` uses
+  NOIR_HIGH_CONTRAST on a noir plate).
 - If a recipe changes, update constants, tests, and live docs in one change.
 
 ## 3. Center-crop invariants
@@ -225,7 +237,9 @@ only powers of two for predictable decoding: 1, 2, 4, 8, 16, 32, and so on.
 - Never decode full resolution then scale; never pick a non-power-of-two.
 - Phones use their normalized portrait target; tablets/foldables preserve
   natural bounds capped at 3840. Preview decode additionally tightens to a
-  1024px long edge inside `WallpaperEngine`.
+  1024px long edge inside `WallpaperEngine`. The live wallpaper file decode
+  (`decodeLiveWallpaperFile`) uses the same listener with
+  `ALLOCATOR_SOFTWARE`, `setMutableRequired(true)`, and power-of-two sample.
 
 ```java
 public static int computeDownsampleFactor(int srcW, int srcH, int reqW, int reqH) {
@@ -317,3 +331,96 @@ public static int[] generateNoisePixels(int width, int height, int seed, int min
 - Test determinism: same seed twice yields equal pixel arrays; distinct nonzero
   seeds diverge; alpha byte is always `0xFF`; zero seed uses the fixed nonzero
   fallback; values stay inside the requested luminance bounds.
+
+## 6. LiveColorSeed, WallpaperColors hints, and scrim alpha
+
+`WallpaperMath.LiveColorSeed` defines four static live wallpaper seeds (ARGB
+primary, secondary, tertiary, dark-background flag):
+
+| Seed | Label | Primary | Secondary | Tertiary | Dark background |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `PURE_DARK` | Pure Neutral | `0xFF000000` | `0xFF1A1A1A` | `0xFF404040` | true |
+| `SOFT_SLATE` | Cool Slate | `0xFF3E4A59` | `0xFF20262E` | `0xFF6B7C93` | true |
+| `WARM_ASH` | Warm Ash | `0xFF4F4A45` | `0xFF24211E` | `0xFF8C8279` | true |
+| `MONO_LIGHT` | Silver Light | `0xFFE5E5E5` | `0xFFBDBDBD` | `0xFF757575` | false |
+
+- `LiveColorSeed.fromName(String)` is null-safe, case-insensitive, trims input,
+  and falls back to `PURE_DARK` on null/blank/unknown values.
+- Hint bitmask constants: `HINT_SUPPORTS_DARK_TEXT = 1` and
+  `HINT_SUPPORTS_DARK_THEME = 2`, matching `WallpaperColors` color hint
+  semantics (API 27+; always available across minSdk 31-37).
+- `computeLiveWallpaperHints(boolean darkBackground)` returns 1 for a light
+  background (dark text requested) and 2 for a dark background (dark theme
+  requested).
+- `clampScrimAlpha(int percent)` clamps percent to 0..85 inclusive and returns
+  `Math.round(clamped * 255 / 100)`: 0 -> 0, 45 -> 115, 85 -> 217. Never accept
+  negative or capped percentages to produce out-of-range alpha; values above 85
+  clamp to 217 and values below 0 clamp to 0.
+- `MonoLiveWallpaperService.onComputeColors()` returns a `WallpaperColors`
+  carrying the seed colors and computed hint; `notifyColorsChanged()` is called
+  in try/catch. Static render only: no frame polling, no animation loop, no
+  foreground service.
+- Some OEM Monet engines ignore pure grey/black/white seeds and fall back to a
+  muted blue; color changes often apply after screen off/on. This caveat is
+  surfaced through `OemProfile.getLiveWallpaperColorNote`.
+
+## 7. Icon grayscale renderer and math contracts
+
+- `IconRenderMath.computeIconPixelSize(float density, float targetDp)` rejects
+  non-finite/non-positive inputs with `IllegalArgumentException`; otherwise
+  returns `round(targetDp * density)` clamped to 48..192px (`MIN_ICON_PX = 48`,
+  `MAX_ICON_PX = 192`).
+- `IconRenderMath.computeCacheByteBudget(long maxHeapBytes)` returns
+  `maxHeap / 24` clamped to 2 MB..8 MB; non-positive heap returns the 2 MB
+  minimum. `computeIconByteCount(width, height)` accounts positive ARGB_8888
+  bytes as `width * height * 4`, overflow-safe and at least 1.
+- `IconRenderMath.buildShortcutId(String componentKey)` returns
+  `mono_pin_` + sanitized component key (alphanumeric/underscore only, fallback
+  `app`) + `_` + 8 lowercase hex chars of 32-bit FNV-1a over the trimmed UTF-8
+  component key; total length is capped at 64 characters by truncating the
+  sanitized prefix. Same key yields same id; different keys sharing long
+  prefixes diverge because the hash uses the full key.
+- `IconRenderMath.selectBadgeForeground(plateArgb)` returns `0xFF000000` on
+  light plates and `0xFFFFFFFF` on dark plates via `ColorMath.isLightColor`.
+- `IconRenderMath.buildFallbackInitial(label)` skips leading whitespace/control
+  code points, uppercase-maps the first printable code point, preserves full
+  surrogate pairs for emoji without splitting UTF-16 halves, and returns `?`
+  for null/blank/control-only labels.
+- `IconGrayscaleRenderer` renders icons as `ARGB_8888` tiles with rounded plate
+  radius `px * 0.22`; styles `MONO_LIGHT`, `MONO_DARK`, `MONO_NOIR`,
+  `TEXT_ONLY` use plate colors `0xFFF0F0F0`/`0xFFD0D0D0`,
+  `0xFF141414`/`0xFF2E2E2E`, `0xFF060606`/`0xFF3A3A3A`, and
+  `0xFFF0F0F0` with a centered initial for `TEXT_ONLY`. Icon drawables are
+  mutated, filtered with the matching ColorMatrix preset, inset by 18% (14% for
+  noir), and clipped to the rounded plate.
+- Cache key format is componentKey + `|` + style name + `|` + px; `LruCache`
+  sizeOf uses pixel bytes. Off-main render and pending-callback deduplication
+  ensure one background job per key; destroyed callbacks are dropped.
+  `evictCache` calls `evictAll` without recycling; `shutdown` sets destroyed,
+  shuts down executor, clears pending, evicts; `onTrimMemory` evicts at UI
+  hidden or level 10+. Callers must clear view image references before evicting.
+
+## 8. Live wallpaper static render and atomic photo export
+
+- `MonoLiveWallpaperService` renders statically on creation and preference
+  change; no polling loop, no animation delay, no background service. Decode or
+  render off-main; catch `WallpaperColors`/`notifyColorsChanged` failures.
+- In the engine surface draw path, `canvas.unlockCanvasAndPost(canvas)` or
+  unlock must run in `finally`; recycle every temporary bitmap (decoded source,
+  rendered output, procedural bitmap) after drawing, also in `finally`.
+- `WallpaperEngine.saveLiveWallpaperPhotoAsync` decodes the picked URI with
+  `ALLOCATOR_SOFTWARE`, `setMutableRequired(true)`, and power-of-two sampling,
+  renders center-cropped filtered pixels, writes PNG to app-private
+  `live_bw_wallpaper.png.tmp`, best-effort fsync, then atomically moves to
+  `live_bw_wallpaper.png` with `ATOMIC_MOVE` + `REPLACE_EXISTING` and fallback
+  to non-atomic replace; on error, temp is deleted and source/output bitmaps
+  recycle in `finally`.
+- `WallpaperEngine.decodeLiveWallpaperFile(File, targetW, targetH)` decodes the
+  app-private PNG with software/mutable/power-of-two checks and returns a
+  caller-owned bitmap; null/missing returns null; immutable/HARDWARE/oversized
+  results recycle and throw IOException.
+- `WallpaperEngine.clearLiveWallpaperPhoto(Context)` deletes both target and
+  temp files and switches `MonoPreferences` back to procedural mode.
+- No live wallpaper or icon path writes System settings or theme JSON. Live
+  `WallpaperEngine`, `WallpaperMath`, and `MonoLiveWallpaperService` remain
+  zero-privilege and zero-runtime-dependency.
