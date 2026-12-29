@@ -167,15 +167,15 @@ def parse_permission_names(text):
             r"(['\"])([^'\"]+)\1", text):
         names.add(match.group(2).strip())
     for match in re.finditer(
-            r"(?m)^\s*([A-Za-z0-9_.]+)\s*:\s*(?:granted|requested)\s*=\s*"
-            r"(?:true|false)\s*$", text):
+            r"(?m)^\s*([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)\s*:\s*"
+            r"(?:granted|requested|restricted)\s*=\s*(?:true|false)\b.*$", text):
         names.add(match.group(1).strip())
     in_block = False
     block_indent = 0
     for raw_line in text.splitlines():
         stripped = raw_line.strip()
         if not stripped:
-            in_block = False
+            # Real dumpsys output can contain blank lines inside permission blocks.
             continue
         indent = len(raw_line) - len(raw_line.lstrip())
         if stripped.lower().endswith("permissions:"):
@@ -188,8 +188,7 @@ def parse_permission_names(text):
             in_block = False
             continue
         match = re.match(
-            r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)"
-            r"(?:\s*:\s*(?:granted|requested)\s*=\s*(?:true|false))?\s*$",
+            r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)(?:\s*:.*)?$",
             stripped,
         )
         if match:
@@ -523,15 +522,15 @@ def parse_permission_names(value):
             r"(['\"])([^'\"]+)\1", value):
         names.add(match.group(2).strip())
     for match in re.finditer(
-            r"(?m)^\s*([A-Za-z0-9_.]+)\s*:\s*(?:granted|requested)\s*=\s*"
-            r"(?:true|false)\s*$", value):
+            r"(?m)^\s*([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)\s*:\s*"
+            r"(?:granted|requested|restricted)\s*=\s*(?:true|false)\b.*$", value):
         names.add(match.group(1).strip())
     in_block = False
     block_indent = 0
     for raw_line in value.splitlines():
         stripped = raw_line.strip()
         if not stripped:
-            in_block = False
+            # Real dumpsys output can contain blank lines inside permission blocks.
             continue
         indent = len(raw_line) - len(raw_line.lstrip())
         if stripped.lower().endswith("permissions:"):
@@ -544,8 +543,7 @@ def parse_permission_names(value):
             in_block = False
             continue
         match = re.match(
-            r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)"
-            r"(?:\s*:\s*(?:granted|requested)\s*=\s*(?:true|false))?\s*$",
+            r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)(?:\s*:.*)?$",
             stripped,
         )
         if match:

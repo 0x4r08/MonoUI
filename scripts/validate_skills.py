@@ -2598,6 +2598,64 @@ def run_guardrail_regressions(report: Report) -> None:
                     [extra_permission, "RESULT: FAIL"],
                 )
 
+            realistic_dumpsys_blocks = {
+                "requested-restricted": (
+                    "    requested permissions:\n"
+                    "      android.permission.SET_WALLPAPER\n"
+                    "      com.example.CUSTOM_CAMERA_OVERRIDE: restricted=true\n"
+                    "    install permissions:\n"
+                    "      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n",
+                    "com.example.CUSTOM_CAMERA_OVERRIDE",
+                ),
+                "install-flags": (
+                    "    requested permissions:\n"
+                    "      android.permission.SET_WALLPAPER\n"
+                    "    install permissions:\n"
+                    "      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n"
+                    "      moe.shizuku.manager.permission.API_V23: granted=true, flags=[ USER_SET ]\n",
+                    "moe.shizuku.manager.permission.API_V23",
+                ),
+                "blank-line-separated": (
+                    "    requested permissions:\n"
+                    "      android.permission.SET_WALLPAPER\n"
+                    "\n"
+                    "      com.example.CUSTOM_CAMERA_OVERRIDE\n"
+                    "    install permissions:\n"
+                    "      android.permission.SET_WALLPAPER: granted=true\n",
+                    "com.example.CUSTOM_CAMERA_OVERRIDE",
+                ),
+            }
+            for label, (fixture_text, offending) in realistic_dumpsys_blocks.items():
+                fixture = base / f"realistic-dumpsys-{label}.txt"
+                fixture.write_text(fixture_text, encoding="utf-8")
+                proc = run_audit(base_args() + ["--permissions-file", str(fixture)])
+                report_audit_failure(
+                    f"audit_play_safety realistic dumpsys {label} fails",
+                    proc,
+                    [offending, "RESULT: FAIL"],
+                )
+
+            realistic_clean = base / "realistic-dumpsys-clean.txt"
+            realistic_clean.write_text(
+                "    requested permissions:\n"
+                "      android.permission.SET_WALLPAPER: restricted=true\n"
+                "\n"
+                "    install permissions:\n"
+                "      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n",
+                encoding="utf-8",
+            )
+            proc = run_audit(base_args() + ["--permissions-file", str(realistic_clean)])
+            if proc.returncode == 0 and "RESULT: PASS" in proc.stdout:
+                report.ok(
+                    "audit_play_safety realistic dumpsys clean passes",
+                    "restricted/flags metadata and blank lines accepted for SET_WALLPAPER",
+                )
+            else:
+                report.fail(
+                    "audit_play_safety realistic dumpsys clean passes",
+                    f"exit={proc.returncode} output={(proc.stdout + proc.stderr).strip()[:220]!r}",
+                )
+
             bad_gradle = base / "bad-build.gradle.kts"
             bad_gradle.write_text(
                 'plugins { id("com.android.application") }\n'

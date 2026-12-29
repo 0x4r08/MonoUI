@@ -117,15 +117,15 @@ for match in re.finditer(
         r"(['\"])([^'\"]+)\1", text):
     names.add(match.group(2).strip())
 for match in re.finditer(
-        r"(?m)^\s*([A-Za-z0-9_.]+)\s*:\s*(?:granted|requested)\s*=\s*"
-        r"(?:true|false)\s*$", text):
+        r"(?m)^\s*([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)\s*:\s*"
+        r"(?:granted|requested|restricted)\s*=\s*(?:true|false)\b.*$", text):
     names.add(match.group(1).strip())
 in_block = False
 block_indent = 0
 for raw_line in text.splitlines():
     stripped = raw_line.strip()
     if not stripped:
-        in_block = False
+        # Real dumpsys output can contain blank lines inside permission blocks.
         continue
     indent = len(raw_line) - len(raw_line.lstrip())
     if stripped.lower().endswith("permissions:"):
@@ -138,8 +138,7 @@ for raw_line in text.splitlines():
         in_block = False
         continue
     match = re.match(
-        r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)"
-        r"(?:\s*:\s*(?:granted|requested)\s*=\s*(?:true|false))?\s*$",
+        r"^([A-Za-z0-9_][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)(?:\s*:.*)?$",
         stripped,
     )
     if match:
@@ -459,6 +458,22 @@ PY
     printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n      com.example.CUSTOM_PERMISSION\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true\n" > "$bad_perm"
     if check_permission_dump_file "$bad_perm" 2>/dev/null; then
         fail "self-test: dumpsys custom permission block accepted."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n      com.example.CUSTOM_CAMERA_OVERRIDE: restricted=true\n\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: dumpsys restricted custom permission accepted."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n\n      com.example.CUSTOM_CAMERA_OVERRIDE\n\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: blank-line-separated custom permission accepted."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n      moe.shizuku.manager.permission.API_V23: granted=true, flags=[ USER_SET ]\n" > "$bad_perm"
+    if check_permission_dump_file "$bad_perm" 2>/dev/null; then
+        fail "self-test: dumpsys flags/metadata shizuku permission accepted."
+    fi
+    printf "    requested permissions:\n      android.permission.SET_WALLPAPER: restricted=true\n\n    install permissions:\n      android.permission.SET_WALLPAPER: granted=true, flags=[ USER_SET ]\n" > "$good_perm"
+    if ! check_permission_dump_file "$good_perm"; then
+        fail "self-test: realistic dumpsys SET_WALLPAPER-only block rejected."
     fi
     : > "$empty_perm"
     if check_permission_dump_file "$empty_perm" 2>/dev/null; then
