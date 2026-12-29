@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private static final String STATE_HEX = "state_hex";
     private static final String STATE_STYLE = "state_style";
     private static final String STATE_LAST_VALID_HEX = "state_last_valid_hex";
+    private static final String STATE_MONO_INTENT = "state_mono_intent";
     private static final String STATE_WALLPAPER_FILTER = "state_wallpaper_filter";
     private static final String STATE_WALLPAPER_STYLE = "state_wallpaper_style";
     private static final String STATE_WALLPAPER_TARGET = "state_wallpaper_target";
@@ -125,6 +126,7 @@ public class MainActivity extends Activity {
     private final List<ThemeStyle> styleChipValues = new ArrayList<>();
 
     private ThemeStyle selectedStyle = ThemeStyle.MONOCHROMATIC;
+    private boolean monoIntent = true;
     private String rawHexText = PRESET_PURE_HEX;
     private String lastValidHex = PRESET_PURE_HEX;
     private boolean isSyncingUi;
@@ -502,10 +504,13 @@ public class MainActivity extends Activity {
                 chipParams.setMarginEnd(UiFactory.dp(this, CHIP_GAP_DP));
                 chip.setLayoutParams(chipParams);
                 chip.setOnClickListener(view -> {
-                    if (selectedStyle == style) {
+                    if (selectedStyle == style
+                            && !(Build.VERSION.SDK_INT == 33
+                                && style == ThemeStyle.SPRITZ && monoIntent)) {
                         return;
                     }
                     selectedStyle = style;
+                    monoIntent = style == ThemeStyle.MONOCHROMATIC;
                     updateChipStyles();
                     previewCard.setAccent(lastValidHex, effectivePreviewStyle());
                 });
@@ -741,14 +746,27 @@ public class MainActivity extends Activity {
     }
 
     private void setEditor(String rawHex, ThemeStyle style) {
+        setEditor(rawHex, style, style == ThemeStyle.MONOCHROMATIC);
+    }
+
+    private void setEditor(String rawHex, ThemeStyle style, boolean monoIntentValue) {
         isUpdatingEditor = true;
         rawHexText = rawHex == null ? "" : rawHex;
+        monoIntent = monoIntentValue;
         selectedStyle = normalizeSelectedStyle(style);
         updateChipStyles();
         hexInput.setText(rawHexText);
         hexInput.setSelection(hexInput.getText().length());
         isUpdatingEditor = false;
         revalidateAndPreview();
+    }
+
+    private ThemeStyle requestedStyleForApply() {
+        if (monoIntent) {
+            return ThemeStyle.MONOCHROMATIC;
+        }
+        return selectedStyle == ThemeStyle.MONOCHROMATIC
+            ? ThemeStyle.SPRITZ : selectedStyle;
     }
 
     private void updateChipStyles() {
@@ -806,9 +824,10 @@ public class MainActivity extends Activity {
         } catch (IllegalArgumentException e) {
             return;
         }
+        ThemeStyle requestedStyle = requestedStyleForApply();
         boolean ok;
         try {
-            ok = ThemeEngine.applyTheme(this, normalized, selectedStyle);
+            ok = ThemeEngine.applyTheme(this, normalized, requestedStyle);
         } catch (IllegalArgumentException e) {
             Toast.makeText(this, "Invalid hex color", Toast.LENGTH_SHORT).show();
             return;
@@ -820,7 +839,7 @@ public class MainActivity extends Activity {
             handlePermissionLoss();
             return;
         }
-        setEditor(normalized, selectedStyle);
+        setEditor(normalized, requestedStyle);
         Toast.makeText(this, "Theme applied", Toast.LENGTH_SHORT).show();
         refreshStatusPill();
     }
@@ -1265,6 +1284,7 @@ public class MainActivity extends Activity {
         outState.putString(STATE_HEX, rawHexText);
         outState.putString(STATE_STYLE, selectedStyle.name());
         outState.putString(STATE_LAST_VALID_HEX, lastValidHex);
+        outState.putBoolean(STATE_MONO_INTENT, monoIntent);
         if (wallpaperSectionView != null) {
             outState.putString(STATE_WALLPAPER_FILTER,
                 wallpaperSectionView.getSelectedFilter().name());
@@ -1299,7 +1319,9 @@ public class MainActivity extends Activity {
         }
         String savedHex = savedInstanceState.getString(STATE_HEX, PRESET_PURE_HEX);
         ThemeStyle savedStyle = ThemeStyle.fromString(savedInstanceState.getString(STATE_STYLE));
-        setEditor(savedHex == null ? PRESET_PURE_HEX : savedHex, savedStyle);
+        boolean savedMonoIntent = savedInstanceState.getBoolean(
+            STATE_MONO_INTENT, savedStyle == ThemeStyle.MONOCHROMATIC);
+        setEditor(savedHex == null ? PRESET_PURE_HEX : savedHex, savedStyle, savedMonoIntent);
 
         if (wallpaperSectionView != null) {
             WallpaperMath.BwFilterPreset filter = parseEnum(

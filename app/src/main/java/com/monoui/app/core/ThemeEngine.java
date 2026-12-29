@@ -10,7 +10,8 @@ import android.provider.Settings;
 import android.service.quicksettings.TileService;
 
 /**
- * Applies, restores, and inspects the Motorola theme customization overlay setting.
+ * Applies, restores, and inspects the universal SystemUI theme customization setting
+ * (theme_customization_overlay_packages) across Android 12-17 and OEM skins.
  */
 public final class ThemeEngine {
 
@@ -47,10 +48,8 @@ public final class ThemeEngine {
                 return false;
             }
             PresetStore.saveLastApplied(context, normalizedHex, safeStyle);
-            PresetStore.saveLegacyMonoEnabled(
-                context,
-                ApiCapabilities.requiresLegacyAccentKey(Build.VERSION.SDK_INT)
-                    && safeStyle == ThemeStyle.MONOCHROMATIC);
+            PresetStore.saveMonoIntentEnabled(
+                context, safeStyle == ThemeStyle.MONOCHROMATIC);
             syncMonoTile(context);
             return true;
         } catch (SecurityException e) {
@@ -60,7 +59,8 @@ public final class ThemeEngine {
 
     /**
      * Restores the exact first-run backup (bumping its timestamp so SystemUI reloads immediately).
-     * If the factory setting was null or blank, removes only the three color keys instead.
+     * If the factory setting was null or blank, removes all four managed color keys
+     * (system_palette, accent_color, theme_style, color_source) instead.
      */
     public static boolean resetToDefault(Context context) {
         if (!hasPermission(context)) {
@@ -87,7 +87,7 @@ public final class ThemeEngine {
                 ThemeJsonMerger.extractPalette(restored),
                 ThemeJsonMerger.extractStyle(restored)
             );
-            PresetStore.saveLegacyMonoEnabled(context, false);
+            PresetStore.saveMonoIntentEnabled(context, false);
             syncMonoTile(context);
             return true;
         } catch (SecurityException e) {
@@ -96,13 +96,14 @@ public final class ThemeEngine {
     }
 
     /**
-     * Tier-consistent monochrome state: API 31-32 use the persisted legacy toggle plus
-     * color_source=preset; API 33 uses stored SPRITZ; API 34+ require stored MONOCHROMATIC.
+     * Tier-consistent monochrome state: API 31-32 require mono intent plus a neutral legacy
+     * palette; API 33 requires mono intent plus stored SPRITZ; API 34+ require stored
+     * MONOCHROMATIC.
      */
     public static boolean isMonochromeActive(Context context) {
         String raw = readRawSetting(context);
         return ThemeJsonMerger.isMonochromeActiveForApi(
-            raw, Build.VERSION.SDK_INT, PresetStore.isLegacyMonoEnabled(context));
+            raw, Build.VERSION.SDK_INT, PresetStore.isMonoIntentEnabled(context));
     }
 
     public static ThemeStyle getCurrentStyle(Context context) {

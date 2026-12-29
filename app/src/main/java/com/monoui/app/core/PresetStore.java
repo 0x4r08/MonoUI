@@ -13,7 +13,7 @@ public final class PresetStore {
     private static final String KEY_BACKUP_JSON = "backup_json";
     private static final String KEY_LAST_HEX = "last_hex";
     private static final String KEY_LAST_STYLE = "last_style";
-    private static final String KEY_LEGACY_MONO = "legacy_mono_enabled";
+    private static final String KEY_MONO_INTENT = "mono_intent_enabled";
     private static final String DEFAULT_HEX = "FFFFFF";
 
     private PresetStore() {
@@ -78,17 +78,17 @@ public final class PresetStore {
     }
 
     /**
-     * Persists the explicit MonoUI mono on/off state for Android 12/12L where the
-     * platform has no theme_style key.
+     * Persists the explicit MonoUI mono intent across API 31-33 tiers where the platform
+     * lacks MONOCHROMATIC (legacy accent_color on API 31-32, SPRITZ fallback on API 33).
      */
-    public static void saveLegacyMonoEnabled(Context context, boolean enabled) {
+    public static void saveMonoIntentEnabled(Context context, boolean enabled) {
         preferences(context).edit()
-            .putBoolean(KEY_LEGACY_MONO, enabled)
+            .putBoolean(KEY_MONO_INTENT, enabled)
             .apply();
     }
 
-    public static boolean isLegacyMonoEnabled(Context context) {
-        return preferences(context).getBoolean(KEY_LEGACY_MONO, false);
+    public static boolean isMonoIntentEnabled(Context context) {
+        return preferences(context).getBoolean(KEY_MONO_INTENT, false);
     }
 
     private static SharedPreferences preferences(Context context) {

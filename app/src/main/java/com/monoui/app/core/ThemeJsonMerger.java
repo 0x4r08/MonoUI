@@ -7,7 +7,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Pure JVM JSON manipulation for the Motorola theme customization setting.
+ * Pure JVM JSON manipulation for the universal SystemUI theme customization setting
+ * (theme_customization_overlay_packages) across Android 12-17 and OEM skins.
  * Preserves every unrelated key while writing only the MonoUI-managed keys.
  */
 public final class ThemeJsonMerger {
@@ -116,36 +117,76 @@ public final class ThemeJsonMerger {
 
     /**
      * Tier-consistent monochrome-active detection for status pill and Quick Settings tile:
-     * API 31-32 use the explicit persisted legacy flag plus color_source=preset;
-     * API 33 treats stored effective SPRITZ as monochrome (MONOCHROMATIC maps there);
-     * API 34+ require stored MONOCHROMATIC.
+     * API 31-32 require the persisted mono-intent flag, color_source=preset, and a neutral
+     * grayscale legacy palette/accent; API 33 requires the mono-intent flag, color_source=preset
+     * and stored effective SPRITZ; API 34+ require stored MONOCHROMATIC.
      */
     public static boolean isMonochromeActiveForApi(String existingJson, int sdkInt,
-            boolean legacyMonoFlag) {
+            boolean monoIntentFlag) {
         if (existingJson == null || trimWhitespace(existingJson).isEmpty()) {
             return false;
         }
         JSONObject root = parseObject(existingJson);
         try {
             if (ApiCapabilities.requiresLegacyAccentKey(sdkInt)) {
-                if (!legacyMonoFlag) {
+                if (!monoIntentFlag || !isPresetSource(root)) {
                     return false;
                 }
-                if (!root.has(KEY_COLOR_SOURCE) || root.isNull(KEY_COLOR_SOURCE)) {
+                if (!root.has(KEY_SYSTEM_PALETTE) || root.isNull(KEY_SYSTEM_PALETTE)) {
                     return false;
                 }
-                return COLOR_SOURCE_PRESET.equals(root.getString(KEY_COLOR_SOURCE));
+                if (!isNeutralGrayHex(root.getString(KEY_SYSTEM_PALETTE))) {
+                    return false;
+                }
+                if (root.has(KEY_ACCENT_COLOR) && !root.isNull(KEY_ACCENT_COLOR)) {
+                    return isNeutralGrayHex(root.getString(KEY_ACCENT_COLOR));
+                }
+                return true;
+            }
+            if (sdkInt == 33) {
+                if (!monoIntentFlag || !isPresetSource(root)) {
+                    return false;
+                }
+                if (!root.has(KEY_THEME_STYLE) || root.isNull(KEY_THEME_STYLE)) {
+                    return false;
+                }
+                return ThemeStyle.SPRITZ.name().equalsIgnoreCase(
+                    root.getString(KEY_THEME_STYLE));
             }
             if (!root.has(KEY_THEME_STYLE) || root.isNull(KEY_THEME_STYLE)) {
                 return false;
             }
-            String storedStyle = root.getString(KEY_THEME_STYLE);
-            String expected = sdkInt == 33
-                ? ThemeStyle.SPRITZ.name() : ThemeStyle.MONOCHROMATIC.name();
-            return expected.equalsIgnoreCase(storedStyle);
+            return ThemeStyle.MONOCHROMATIC.name().equalsIgnoreCase(
+                root.getString(KEY_THEME_STYLE));
         } catch (JSONException e) {
             return false;
         }
+    }
+
+    /**
+     * Returns true when the normalized hex is valid and has equal R, G and B channels.
+     */
+    public static boolean isNeutralGrayHex(String rawHex) {
+        if (rawHex == null) {
+            return false;
+        }
+        String normalized;
+        try {
+            normalized = normalizeHex(rawHex);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        return normalized.charAt(0) == normalized.charAt(2)
+            && normalized.charAt(2) == normalized.charAt(4)
+            && normalized.charAt(1) == normalized.charAt(3)
+            && normalized.charAt(3) == normalized.charAt(5);
+    }
+
+    private static boolean isPresetSource(JSONObject root) throws JSONException {
+        if (!root.has(KEY_COLOR_SOURCE) || root.isNull(KEY_COLOR_SOURCE)) {
+            return false;
+        }
+        return COLOR_SOURCE_PRESET.equals(root.getString(KEY_COLOR_SOURCE));
     }
 
     /**

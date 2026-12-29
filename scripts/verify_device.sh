@@ -41,9 +41,9 @@ assert_no_pattern() {
     if ! log_text="$(app_logcat)"; then
         fail "Failed to capture logcat while checking ${description}."
     fi
-    if printf '%s\n' "$log_text" | grep -E "$pattern" >/dev/null 2>&1; then
+    if grep -E "$pattern" <<<"$log_text" >/dev/null 2>&1; then
         printf '[MonoUI] ERROR: %s found in logcat:\n' "$description" >&2
-        printf '%s\n' "$log_text" | grep -E "$pattern" >&2 || true
+        grep -E "$pattern" <<<"$log_text" >&2 || true
         exit 1
     fi
 }
@@ -51,9 +51,55 @@ assert_no_pattern() {
 start_app() {
     local output=""
     output="$("$ADB" shell am start -W -n "$COMPONENT" 2>&1 | tr -d '\r')"
-    if printf '%s\n' "$output" | grep -qE '^Error'; then
+    if grep -qE '^Error' <<<"$output"; then
         fail "Failed to launch ${COMPONENT}: ${output}"
     fi
+}
+
+dump_contains_granted() {
+    local perm="$1"
+    local dump="$2"
+    grep -qE "android\.permission\.${perm}: granted=true" <<<"$dump"
+}
+
+dump_contains_forbidden() {
+    local dump="$1"
+    grep -qE "android\.permission\.(READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|INTERNET)" \
+        <<<"$dump"
+}
+
+theme_setting_matches_tier() {
+    local json="$1"
+    local sdk="$2"
+    if ! grep -Eq 'android\.theme\.customization\.color_source"[[:space:]]*:[[:space:]]*"preset"' \
+            <<<"$json"; then
+        return 1
+    fi
+    if (( sdk >= 34 )); then
+        grep -Eq 'android\.theme\.customization\.theme_style"[[:space:]]*:[[:space:]]*"MONOCHROMATIC"' \
+            <<<"$json" || return 1
+        if grep -q 'android\.theme\.customization\.accent_color' <<<"$json"; then
+            return 1
+        fi
+        return 0
+    elif (( sdk == 33 )); then
+        grep -Eq 'android\.theme\.customization\.theme_style"[[:space:]]*:[[:space:]]*"SPRITZ"' \
+            <<<"$json" || return 1
+        grep -Eq 'android\.theme\.customization\.system_palette"[[:space:]]*:[[:space:]]*"FFFFFF"' \
+            <<<"$json" || return 1
+        if grep -q 'android\.theme\.customization\.accent_color' <<<"$json"; then
+            return 1
+        fi
+        return 0
+    fi
+    grep -Eq 'android\.theme\.customization\.system_palette"[[:space:]]*:[[:space:]]*"FFFFFF"' \
+        <<<"$json" || return 1
+    grep -Eq 'android\.theme\.customization\.accent_color"[[:space:]]*:[[:space:]]*"FFFFFF"' \
+        <<<"$json" || return 1
+    if grep -q 'android\.theme\.customization\.theme_style' <<<"$json"; then
+        return 1
+    fi
+    return 0
 }
 
 read_theme_setting() {
@@ -69,7 +115,7 @@ permission_is_granted() {
     if [[ -z "$dump" ]]; then
         fail "Empty package dump while verifying ${perm}."
     fi
-    printf '%s\n' "$dump" | grep -qE "android\.permission\.${perm}: granted=true"
+    dump_contains_granted "$perm" "$dump"
 }
 
 wallpaper_state_signature() {
@@ -81,9 +127,8 @@ wallpaper_state_signature() {
         return 1
     fi
     local signature=""
-    signature="$(printf '%s\n' "$dump" \
-        | grep -E '^(System|Lock) wallpaper state:|^ User 0: id=' \
-        | head -n 12 || true)"
+    signature="$(grep -m 12 -E '^(System|Lock) wallpaper state:|^ User 0: id=' \
+        <<<"$dump" || true)"
     if [[ -z "$signature" ]]; then
         return 1
     fi
@@ -164,9 +209,9 @@ PY
     local size_line=""
     local size=""
     wm_out="$("$ADB" shell wm size 2>/dev/null | tr -d '\r' || true)"
-    size_line="$(printf '%s\n' "$wm_out" | grep -E 'Override size:' | tail -1 || true)"
+    size_line="$(grep -E 'Override size:' <<<"$wm_out" | tail -1 || true)"
     if [[ -z "$size_line" ]]; then
-        size_line="$(printf '%s\n' "$wm_out" | grep -E 'Physical size:' | tail -1 || true)"
+        size_line="$(grep -E 'Physical size:' <<<"$wm_out" | tail -1 || true)"
     fi
     size="${size_line##*: }"
     if [[ "$size" =~ ^[0-9]+x[0-9]+$ ]]; then
@@ -214,6 +259,90 @@ tap_ui_text() {
     return 0
 }
 
+run_self_test() {
+    local big_granted=""
+    local big_forbidden=""
+    local big_clean=""
+    big_granted="$(python3 - "$PACKAGE" <<'PY'
+import sys
+print("android.permission.SET_WALLPAPER: granted=true")
+filler = "  requested permission filler " + "x" * 80
+for _ in range(3000):
+    print(filler)
+print("package=" + sys.argv[1])
+PY
+)"
+    if ! dump_contains_granted "SET_WALLPAPER" "$big_granted"; then
+        fail "self-test: large package dump lost SET_WALLPAPER grant match."
+    fi
+    if dump_contains_granted "WRITE_SECURE_SETTINGS" "$big_granted"; then
+        fail "self-test: false grant match."
+    fi
+    big_forbidden="$(python3 - <<'PY'
+print("android.permission.INTERNET: granted=true")
+filler = "  requested permission filler " + "y" * 80
+for _ in range(3000):
+    print(filler)
+PY
+)"
+    if ! dump_contains_forbidden "$big_forbidden"; then
+        fail "self-test: large package dump missed forbidden permission match."
+    fi
+    big_clean="$(python3 - <<'PY'
+filler = "  requested permission filler " + "z" * 80
+for _ in range(3000):
+    print(filler)
+PY
+)"
+    if dump_contains_forbidden "$big_clean"; then
+        fail "self-test: forbidden permission false match on clean dump."
+    fi
+
+    local api33_valid='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"SPRITZ","_applied_timestamp":1}'
+    local api33_accent='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"SPRITZ","_applied_timestamp":1}'
+    local api33_no_palette='{"android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"SPRITZ","_applied_timestamp":1}'
+    local api33_wrong_style='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"MONOCHROMATIC","_applied_timestamp":1}'
+    if ! theme_setting_matches_tier "$api33_valid" 33; then
+        fail "self-test: valid API 33 theme JSON rejected."
+    fi
+    if theme_setting_matches_tier "$api33_accent" 33; then
+        fail "self-test: API 33 JSON retaining accent_color accepted."
+    fi
+    if theme_setting_matches_tier "$api33_no_palette" 33; then
+        fail "self-test: API 33 JSON without system_palette accepted."
+    fi
+    if theme_setting_matches_tier "$api33_wrong_style" 33; then
+        fail "self-test: API 33 JSON with wrong theme_style accepted."
+    fi
+
+    local api31_valid='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.color_source":"preset","_applied_timestamp":1}'
+    local api31_style='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.theme_style":"TONAL_SPOT","android.theme.customization.color_source":"preset","_applied_timestamp":1}'
+    local api34_valid='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"MONOCHROMATIC","_applied_timestamp":1}'
+    local api34_accent='{"android.theme.customization.system_palette":"FFFFFF","android.theme.customization.accent_color":"FFFFFF","android.theme.customization.color_source":"preset","android.theme.customization.theme_style":"MONOCHROMATIC","_applied_timestamp":1}'
+    if ! theme_setting_matches_tier "$api31_valid" 31; then
+        fail "self-test: valid API 31 theme JSON rejected."
+    fi
+    if theme_setting_matches_tier "$api31_style" 31; then
+        fail "self-test: API 31 JSON with theme_style accepted."
+    fi
+    if ! theme_setting_matches_tier "$api34_valid" 34; then
+        fail "self-test: valid API 34 theme JSON rejected."
+    fi
+    if theme_setting_matches_tier "$api34_accent" 34; then
+        fail "self-test: API 34 JSON retaining accent_color accepted."
+    fi
+    return 0
+}
+
+if [[ "${1:-}" == "--self-test" ]]; then
+    run_self_test
+    printf 'verification_selftest=PASS\n'
+    exit 0
+elif (( $# > 0 )); then
+    printf 'ERROR: unknown argument: %s\n' "$1" >&2
+    exit 2
+fi
+
 # 1. ADB connection and device identity.
 command -v "$ADB" >/dev/null 2>&1 \
     || fail "adb not found. Install Android platform-tools or set ADB=/path/to/adb."
@@ -256,7 +385,7 @@ fi
 if ! PACKAGE_DUMP="$("$ADB" shell dumpsys package "$PACKAGE" 2>/dev/null | tr -d '\r')"; then
     fail "Could not read package dump for ${PACKAGE}."
 fi
-if printf '%s\n' "$PACKAGE_DUMP" | grep -qE "android.permission.(READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|INTERNET)"; then
+if dump_contains_forbidden "$PACKAGE_DUMP"; then
     fail "Forbidden storage/media/INTERNET permission present in installed package."
 fi
 log "SET_WALLPAPER install grant verified; zero storage/media/INTERNET permissions."
@@ -309,36 +438,8 @@ if ! tap_ui_text "Pure Monochrome"; then
 fi
 sleep 2
 THEME_BEFORE="$(read_theme_setting)"
-if ! printf '%s\n' "$THEME_BEFORE" \
-    | grep -Eq 'android\.theme\.customization\.color_source"[[:space:]]*:[[:space:]]*"preset"'; then
-    fail "Applying Pure Monochrome did not write color_source=preset: ${THEME_BEFORE}"
-fi
-if (( DEVICE_SDK >= 34 )); then
-    if ! printf '%s\n' "$THEME_BEFORE" \
-        | grep -Eq 'android\.theme\.customization\.theme_style"[[:space:]]*:[[:space:]]*"MONOCHROMATIC"'; then
-        fail "API ${DEVICE_SDK} preset did not write MONOCHROMATIC: ${THEME_BEFORE}"
-    fi
-    if printf '%s\n' "$THEME_BEFORE" \
-        | grep -q 'android\.theme\.customization\.accent_color'; then
-        fail "API ${DEVICE_SDK} preset retained legacy accent_color: ${THEME_BEFORE}"
-    fi
-elif (( DEVICE_SDK == 33 )); then
-    if ! printf '%s\n' "$THEME_BEFORE" \
-        | grep -Eq 'android\.theme\.customization\.theme_style"[[:space:]]*:[[:space:]]*"SPRITZ"'; then
-        fail "API 33 preset did not map MONOCHROMATIC to SPRITZ: ${THEME_BEFORE}"
-    fi
-else
-    if ! printf '%s\n' "$THEME_BEFORE" \
-        | grep -Eq 'android\.theme\.customization\.system_palette"[[:space:]]*:[[:space:]]*"FFFFFF"'; then
-        fail "API ${DEVICE_SDK} preset did not write legacy system_palette: ${THEME_BEFORE}"
-    fi
-    if ! printf '%s\n' "$THEME_BEFORE" \
-        | grep -Eq 'android\.theme\.customization\.accent_color"[[:space:]]*:[[:space:]]*"FFFFFF"'; then
-        fail "API ${DEVICE_SDK} preset did not write legacy accent_color: ${THEME_BEFORE}"
-    fi
-    if printf '%s\n' "$THEME_BEFORE" | grep -q 'android\.theme\.customization\.theme_style'; then
-        fail "API ${DEVICE_SDK} preset unexpectedly wrote theme_style: ${THEME_BEFORE}"
-    fi
+if ! theme_setting_matches_tier "$THEME_BEFORE" "$DEVICE_SDK"; then
+    fail "Pure Monochrome preset JSON did not match the API ${DEVICE_SDK} tier contract: ${THEME_BEFORE}"
 fi
 WALL_STATE_BEFORE="$(wallpaper_state_signature)" \
     || fail "Could not read wallpaper state before applying the procedural wallpaper."

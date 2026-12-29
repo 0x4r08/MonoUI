@@ -193,20 +193,61 @@ public class ThemeJsonMergerTest {
     // ------------------------------------------------------------------
 
     @Test
-    public void monoStateDetectionIsTierConsistentOnApi33Through37() throws Exception {
+    public void monoStateDetectionIsTierConsistentOnApi31Through37() throws Exception {
+        for (int sdk : new int[] {31, 32}) {
+            String mono = ThemeJsonMerger.mergeForApi(
+                null, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS, sdk);
+            assertTrue("legacy mono sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(mono, sdk, true));
+            assertFalse("legacy mono requires explicit mono intent sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(mono, sdk, false));
+
+            String gray = ThemeJsonMerger.mergeForApi(
+                null, "808080", ThemeStyle.MONOCHROMATIC, TS, sdk);
+            assertTrue("neutral gray legacy mono sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(gray, sdk, true));
+
+            String chromatic = ThemeJsonMerger.mergeForApi(
+                null, "FF00AA", ThemeStyle.MONOCHROMATIC, TS, sdk);
+            assertFalse("chromatic palette must not report mono active sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(chromatic, sdk, true));
+
+            JSONObject accentMismatch = new JSONObject();
+            accentMismatch.put(ThemeJsonMerger.KEY_SYSTEM_PALETTE, "FFFFFF");
+            accentMismatch.put(ThemeJsonMerger.KEY_ACCENT_COLOR, "FF0000");
+            accentMismatch.put(ThemeJsonMerger.KEY_COLOR_SOURCE, "preset");
+            assertFalse("chromatic accent_color must not report mono active sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(
+                    accentMismatch.toString(), sdk, true));
+        }
+
         String api33Mono = ThemeJsonMerger.mergeForApi(
             null, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS, 33);
-        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(api33Mono, 33, false));
+        assertTrue("mapped mono intent on API 33",
+            ThemeJsonMerger.isMonochromeActiveForApi(api33Mono, 33, true));
+        assertFalse("explicit SPRITZ without mono intent on API 33",
+            ThemeJsonMerger.isMonochromeActiveForApi(api33Mono, 33, false));
 
-        String api33NeutralTonal = ThemeJsonMerger.mergeForApi(
+        String api33ColoredMono = ThemeJsonMerger.mergeForApi(
+            null, "FF00AA", ThemeStyle.MONOCHROMATIC, TS, 33);
+        assertTrue("mapped mono intent keeps SPRITZ active for colored palette",
+            ThemeJsonMerger.isMonochromeActiveForApi(api33ColoredMono, 33, true));
+
+        String api33ExplicitSpritz = ThemeJsonMerger.mergeForApi(
+            null, "FFFFFF", ThemeStyle.SPRITZ, TS, 33);
+        assertFalse("explicit SPRITZ is inactive",
+            ThemeJsonMerger.isMonochromeActiveForApi(api33ExplicitSpritz, 33, false));
+
+        String api33Tonal = ThemeJsonMerger.mergeForApi(
             null, "FFFFFF", ThemeStyle.TONAL_SPOT, TS, 33);
-        assertFalse("neutral TONAL_SPOT is not monochrome",
-            ThemeJsonMerger.isMonochromeActiveForApi(api33NeutralTonal, 33, false));
+        assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(api33Tonal, 33, true));
+        assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(api33Tonal, 33, false));
 
-        String api33ColoredSpritz = ThemeJsonMerger.mergeForApi(
-            null, "FF00AA", ThemeStyle.SPRITZ, TS, 33);
-        assertTrue("stored effective SPRITZ is MonoUI's API 33 mono state",
-            ThemeJsonMerger.isMonochromeActiveForApi(api33ColoredSpritz, 33, false));
+        JSONObject notPreset = new JSONObject();
+        notPreset.put(ThemeJsonMerger.KEY_THEME_STYLE, "SPRITZ");
+        notPreset.put(ThemeJsonMerger.KEY_COLOR_SOURCE, "user");
+        assertFalse("API 33 mono requires color_source=preset",
+            ThemeJsonMerger.isMonochromeActiveForApi(notPreset.toString(), 33, true));
 
         for (int sdk : new int[] {34, 35, 36, 37}) {
             String mono = ThemeJsonMerger.mergeForApi(
@@ -217,6 +258,8 @@ public class ThemeJsonMergerTest {
                 null, "FFFFFF", ThemeStyle.SPRITZ, TS, sdk);
             assertFalse("spritz is not mono sdk=" + sdk,
                 ThemeJsonMerger.isMonochromeActiveForApi(spritz, sdk, false));
+            assertFalse("mono-intent flag must not override stored style sdk=" + sdk,
+                ThemeJsonMerger.isMonochromeActiveForApi(spritz, sdk, true));
         }
         assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(null, 34, true));
         assertFalse(ThemeJsonMerger.isMonochromeActiveForApi("", 34, true));
@@ -240,7 +283,7 @@ public class ThemeJsonMergerTest {
             assertFalse("stripped legacy settings stay inactive even with stale flag sdk=" + sdk,
                 ThemeJsonMerger.isMonochromeActiveForApi(offJson, sdk, true));
 
-            // Tile ON reapplies Mono and sets the legacy flag again.
+            // Tile ON reapplies Pure Monochrome white + legacy mono intent.
             String onJson = ThemeJsonMerger.mergeForApi(
                 offJson, "FFFFFF", ThemeStyle.MONOCHROMATIC, TS + 2, sdk);
             assertTrue("legacy mono re-enabled sdk=" + sdk,
@@ -258,7 +301,10 @@ public class ThemeJsonMergerTest {
         ThemeStyle onTarget = ThemeJsonMerger.resolveMonoTileTargetStyle(false, 33);
         String onJson = ThemeJsonMerger.mergeForApi(
             null, "FFFFFF", onTarget, TS, 33);
-        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(onJson, 33, false));
+        assertTrue("tile ON sets mono intent + stored SPRITZ",
+            ThemeJsonMerger.isMonochromeActiveForApi(onJson, 33, true));
+        assertFalse("stored SPRITZ alone is explicit non-mono",
+            ThemeJsonMerger.isMonochromeActiveForApi(onJson, 33, false));
 
         ThemeStyle offTarget = ThemeJsonMerger.resolveMonoTileTargetStyle(true, 33);
         String offJson = ThemeJsonMerger.mergeForApi(
@@ -267,11 +313,13 @@ public class ThemeJsonMergerTest {
         assertEquals("TONAL_SPOT", offObject.getString(ThemeJsonMerger.KEY_THEME_STYLE));
         assertFalse(offObject.has(ThemeJsonMerger.KEY_ACCENT_COLOR));
         assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(offJson, 33, false));
+        assertFalse("stale intent must not activate TONAL_SPOT",
+            ThemeJsonMerger.isMonochromeActiveForApi(offJson, 33, true));
 
         String reOnJson = ThemeJsonMerger.mergeForApi(
             offJson, "FFFFFF",
             ThemeJsonMerger.resolveMonoTileTargetStyle(false, 33), TS + 2, 33);
-        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(reOnJson, 33, false));
+        assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(reOnJson, 33, true));
     }
 
     @Test
@@ -295,12 +343,28 @@ public class ThemeJsonMergerTest {
             assertEquals("SPRITZ",
                 new JSONObject(offJson).getString(ThemeJsonMerger.KEY_THEME_STYLE));
             assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(offJson, sdk, false));
+            assertFalse(ThemeJsonMerger.isMonochromeActiveForApi(offJson, sdk, true));
 
             String reOnJson = ThemeJsonMerger.mergeForApi(
                 offJson, "FFFFFF",
                 ThemeJsonMerger.resolveMonoTileTargetStyle(false, sdk), TS + 2, sdk);
             assertTrue(ThemeJsonMerger.isMonochromeActiveForApi(reOnJson, sdk, false));
         }
+    }
+
+    @Test
+    public void isNeutralGrayHexAcceptsOnlyEqualChannelHex() {
+        assertTrue(ThemeJsonMerger.isNeutralGrayHex("FFFFFF"));
+        assertTrue(ThemeJsonMerger.isNeutralGrayHex("#ffffff"));
+        assertTrue(ThemeJsonMerger.isNeutralGrayHex("000000"));
+        assertTrue(ThemeJsonMerger.isNeutralGrayHex("1A1A1A"));
+        assertTrue(ThemeJsonMerger.isNeutralGrayHex("808080"));
+        assertFalse(ThemeJsonMerger.isNeutralGrayHex("FF00AA"));
+        assertFalse(ThemeJsonMerger.isNeutralGrayHex("FFFFFE"));
+        assertFalse(ThemeJsonMerger.isNeutralGrayHex("123456"));
+        assertFalse(ThemeJsonMerger.isNeutralGrayHex("GGGGGG"));
+        assertFalse(ThemeJsonMerger.isNeutralGrayHex(null));
+        assertFalse(ThemeJsonMerger.isNeutralGrayHex(""));
     }
 
     // ------------------------------------------------------------------
