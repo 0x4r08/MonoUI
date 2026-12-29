@@ -19,3 +19,7 @@ scripts/backup_moto_theme.txt
 captures/
 *.log
 *.hprof
+
+# Python tooling
+__pycache__/
+*.pyc
