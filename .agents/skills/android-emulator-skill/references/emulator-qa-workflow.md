@@ -16,8 +16,9 @@ java -version                # must report 17.x
 ./gradlew testDebugUnitTest lintRelease assembleRelease
 ```
 
-Expected baseline: 44 unit tests pass, lint report has 0 errors and 0 warnings,
-and `app/build/outputs/apk/release/app-release.apk` is 100796 bytes.
+Expected baseline: 101 unit tests pass (44-test v1.1 floor preserved), lint
+report has 0 errors and 0 warnings, and
+`app/build/outputs/apk/release/app-release.apk` is 143196 bytes at v1.2.0.
 
 Install the release APK on a device with:
 
@@ -70,11 +71,10 @@ rather than `resource-id`. Prefer visible text such as `Grant via Shizuku`,
 
 ## 5. Foldable and tablet layout checks
 
-Planned v1.2.0 MonoUI must present a centered column capped at 600dp wide on
-tablets/foldables (>= 600dp width) and remain usable on phones. Live v1.1.0
-does not implement that 600dp centered column; on live, use the wide profile
-only to verify Activity recreation and state preservation, not centering.
-Compute width in dp as `pixels / (density / 160)`.
+Live v1.2.0 MonoUI presents a centered column capped at 600dp wide on
+tablets/foldables (>= 600dp width) and remains usable on phones via
+`UiFactory.cappedContentWidth`, used by both `MainActivity` and
+`OnboardingView`. Compute width in dp as `pixels / (density / 160)`.
 
 ```bash
 SERIAL=emulator-5554
@@ -84,8 +84,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-adb -s "$SERIAL" shell wm size 1280x1600
-adb -s "$SERIAL" shell wm density 320        # 640x800dp => planned v1.2.0 tablet profile; live checks recreation only
+adb -s "$SERIAL" shell wm size 2560x1600
+adb -s "$SERIAL" shell wm density 320        # 1280x800dp tablet profile; 600dp column = 1200px centered
 adb -s "$SERIAL" shell am force-stop com.monoui.app
 adb -s "$SERIAL" shell am start -W -n com.monoui.app/.MainActivity
 adb -s "$SERIAL" shell uiautomator dump /sdcard/monoui-window.xml
@@ -95,10 +95,12 @@ adb -s "$SERIAL" shell wm density reset
 ```
 
 Configuration changes from `wm size`/`wm density` recreate `MainActivity`; verify
-the editor hex/style survive recreation through
+the editor hex/style and wallpaper/icon UI state survive recreation through
 `onSaveInstanceState`/`onRestoreInstanceState` and the preview does not reset.
-Do not fail live v1.1.0 for lacking the planned 600dp centered column; assert
-centering only once v1.2.0 UI code exists.
+Assert the content column width is capped at 600dp and horizontally centered
+from the UI hierarchy bounds on both 640dp and 1280dp wide profiles; also check
+phone profile 1080x2400 at density 420 keeps the full available width with
+20dp page padding.
 
 For a phone-profile check use `wm size 1080x2400` and `wm density 420`
 (about 411x914dp), then reset both.
@@ -115,8 +117,15 @@ adb logcat -d -v threadtime | grep -E 'SecurityException|Permission Denial' || t
 
 After `adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS`
 and relaunch, expect zero `SecurityException` and zero `FATAL EXCEPTION` lines.
-The repository's `scripts/verify_device.sh` runs the canonical version of this
-sequence and backs up the Motorola theme setting before install.
+The repository's device-agnostic `scripts/verify_device.sh` prints device
+manufacturer/model/API (asserts API >= 31), backs up the current theme setting
+to `/tmp/monoui-qa/backup_theme.txt`, verifies SET_WALLPAPER and revokes/verifies
+WRITE_SECURE_SETTINGS absence for the permission-less cold launch, verifies the
+grant/relaunch logs fail-closed, applies Pure Monochrome and a procedural B&W
+wallpaper through the live UI checking tier keys, wallpaper state change, and
+theme preservation, then restores the backup with remote-shell-safe quoting and
+read-back verification. `scripts/verify_device.sh --self-test` runs offline
+fixtures without a device.
 
 ## 7. Cleanup checklist
 

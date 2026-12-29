@@ -943,21 +943,65 @@ def run_documentation_contracts(report: Report) -> None:
     else:
         normalized_install = " ".join(install_text.lower().split())
         backup_ok = (
-            "theme backup/restore" not in normalized_install
-            and "backup_moto_theme.txt" in install_text
-            and "manual restore" in normalized_install
-            and "never executes the restore" in normalized_install
+            "backup_theme.txt" in install_text
+            and "/tmp/monoui-qa/backup_theme.txt" in install_text
+            and "device-agnostic" in normalized_install
+            and "restores the original theme backup" in normalized_install
+            and "remote-shell-safe quoting" in normalized_install
+            and "read-back verification" in normalized_install
+            and "--self-test" in normalized_install
+            and "backup_moto_theme.txt" not in normalized_install
+            and "never executes the restore" not in normalized_install
         )
         if backup_ok:
             report.ok(
                 "installing SKILL backup docs",
-                "describes backup capture and manual restore checklist only",
+                "describes device-agnostic backup, safe restore/read-back, self-test",
             )
         else:
             report.fail(
                 "installing SKILL backup docs",
-                "must not claim automated restore; document backup file and manual checklist",
+                "document device-agnostic backup_theme.txt, safe auto-restore/read-back, self-test; no obsolete Motorola/manual-only claims",
             )
+    try:
+        guarded_docs = [
+            SKILLS_DIR / "adversarial-android-review" / "references" / "review-rubric.md",
+            SKILLS_DIR / "monoui-zero-bloat-java" / "references" / "forbidden-deps.md",
+        ]
+        guarded_text = {path: read_text(path) for path in guarded_docs}
+    except OSError as exc:
+        report.fail("stale three-key docs guard", str(exc))
+    else:
+        stale_regexes = [
+            re.compile(r"\bthree (?:managed )?color keys\b", re.IGNORECASE),
+            re.compile(r"\bremoves? the three\b", re.IGNORECASE),
+            re.compile(r"backup_moto_theme\.txt", re.IGNORECASE),
+            re.compile(r"never executes the restore", re.IGNORECASE),
+            re.compile(r"current hardening gap", re.IGNORECASE),
+            re.compile(r"planned v1\.2\.0[^\n]*not present", re.IGNORECASE),
+        ]
+        stale_hits = []
+        scan_paths = sorted(SKILLS_DIR.rglob("*.md")) + [ROOT / "README.md", ROOT / "AGENTS.md"]
+        for path in scan_paths:
+            try:
+                text = read_text(path)
+            except OSError:
+                continue
+            for regex in stale_regexes:
+                if regex.search(text):
+                    stale_hits.append(f"{path.relative_to(ROOT)}: {regex.pattern}")
+        four_key_ok = all(
+            "four managed color keys" in text.lower()
+            for text in guarded_text.values()
+        )
+        if not stale_hits and four_key_ok:
+            report.ok(
+                "stale three-key docs guard",
+                "zero stale wording; four managed color keys documented in rubric and dependency reference",
+            )
+        else:
+            detail = ", ".join(stale_hits) if stale_hits else "missing four managed color keys wording"
+            report.fail("stale three-key docs guard", detail)
 
 
 def run_python_harness(code: str, timeout: int = 30):

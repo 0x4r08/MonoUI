@@ -13,21 +13,38 @@ Read this file first, then load the exact skill from `.agents/skills/` for the t
   `androidx.annotation:annotation:1.3.0` is compile-only; test deps are JUnit
   4.13.2 and `org.json:json:20240303`. Never add appcompat, activity, material,
   exifinterface, Kotlin stdlib, Glide, Coil, or Gson.
-- **Budgets.** Release APK must stay < 200000 bytes (baseline 100796 bytes at
-  v1.1.0), unit tests stay green (baseline 44), and `lintRelease` stays 0 errors /
+- **Budgets.** Release APK must stay < 200000 bytes (v1.2.0 baseline 143196
+  bytes; v1.1.0 reference 100796), unit tests stay green (101 tests live at
+  v1.2.0; 44-test v1.1 floor preserved), and `lintRelease` stays 0 errors /
   0 warnings with `git diff app/` empty for skill-only work.
 - **Version reach.** Live build is minSdk 31 (Android 12), compile/targetSdk 36,
-  Java 17. v1.2.0 extends universal support across API 31-37 (Android 12-17) via
-  pure-Java capability/OEM tiering; never hardcode one phone model.
-- **Security.** Manifest keeps `allowBackup="false"`, zero `INTERNET` or storage
-  permissions, and only `WRITE_SECURE_SETTINGS` (granted by Shizuku shell-UID
-  one-shot `UserService` or ADB fallback). All shell execution uses allowlisted
-  `ProcessBuilder(String[])`, never `sh -c` / `Runtime.exec(String)`.
-- **Lifecycle.** Live v1.1.0 `MainActivity` preserves hex/style/last-valid
-  state across Monet-triggered recreation, guards UI listener recursion with
-  `isSyncingUi`, and handles `WindowInsets.Type.systemBars()`. A centered
-  max-600dp column on tablets is a planned v1.2.0/new-work UI requirement and
-  is not implemented in live v1.1.0 yet.
+  Java 17. v1.2.0 delivers universal support across API 31-37 (Android 12-17) via
+  live pure-Java `ApiCapabilities`/`OemProfile`/`ThemeJsonMerger.mergeForApi`
+  tiering and OEM hints/fallbacks; never hardcode one phone model.
+- **B&W studio.** Live v1.2.0 `WallpaperEngine`/`WallpaperMath`/`WallpaperSectionView`
+  provide the background software `ImageDecoder` + `ColorMatrix` photo B&W
+  pipeline, zero-asset procedural AMOLED wallpapers, and Both/Home/Lock targets
+  without touching theme JSON. `IconThemeEngine`/`IconCommandParser`/
+  `IconThemeSectionView` provide universal launcher detection, guarded Shizuku
+  `setThemedIcons` with anti-false-positive parsing, and OEM Open Icon Style
+  fallback; `ic_launcher_monochrome.xml` backs the adaptive icon.
+- **Security.** Manifest keeps `allowBackup="false"`, zero `INTERNET` or storage/
+  media permissions, `WRITE_SECURE_SETTINGS` (granted by Shizuku shell-UID
+  one-shot `UserService` or ADB fallback), and install-time `SET_WALLPAPER`.
+  Queries cover Shizuku, MAIN/HOME, SET_WALLPAPER, PICK_IMAGES, and the OEM
+  wallpaper/personalization packages actually queried by live code; never
+  `QUERY_ALL_PACKAGES`. All shell execution uses allowlisted
+  `ProcessBuilder(String[])` via pure `CommandRunner` (5s timeout,
+  `destroyForcibly()`, 4096-char bounded drained capture), never `sh -c` /
+  `Runtime.exec(String)`; AIDL keeps destroy 16777114, grantSecureSettings 1,
+  and setThemedIcons 2.
+- **Lifecycle.** Live v1.2.0 `MainActivity` preserves hex/style/last-valid,
+  mono-intent, wallpaper filter/design/target/URI, and icon UI state across
+  Monet-triggered recreation and rotation, guards UI listener recursion with
+  `isSyncingUi`/`isUpdatingEditor`, handles `WindowInsets.Type.systemBars()`
+  non-cumulatively, and centers a max-600dp column on tablets/foldables via
+  `UiFactory.cappedContentWidth`. `onDestroy()` tears down Shizuku/engines and
+  clears/recycles cached preview bitmaps.
 - **Project layout.** Core `app/src/main/java/com/monoui/app/core/`, Shizuku
   `.../grant/` with AIDL `app/src/main/aidl/com/monoui/app/grant/IPrivilegeService.aidl`,
   tiles `.../tiles/`, UI `.../ui/`; R8 rules in `app/proguard-rules.pro`.
@@ -74,9 +91,13 @@ python3 scripts/validate_skills.py
 `run_full_gate.sh` runs `testDebugUnitTest`, `lintRelease` (asserts 0 errors /
 0 warnings), `assembleRelease`, `check_apk_budget.sh`, `audit_shizuku_ipc.sh`,
 and `bash -n scripts/verify_device.sh`, stopping on the first failure and printing
-a compact summary with exact APK bytes. On a connected device, use
-`./scripts/verify_device.sh` for the manual Motorola theme backup/checklist.
+a compact summary with exact APK bytes. `./scripts/verify_device.sh --self-test`
+runs offline large-dump/API-tier fixtures. On a connected device, use the
+device-agnostic `./scripts/verify_device.sh` for API>=31, permission, crash,
+wallpaper-apply/theme-preservation checks and its checklist; it backs up to
+`/tmp/monoui-qa/backup_theme.txt` and restores with read-back verification.
 
-Baseline expected output: 44 tests passing, lint `0 errors / 0 warnings`, zero
-forbidden dependencies, release APK 100796 bytes (unless an intentional app
-change updates it under the < 200000 byte ceiling).
+Baseline expected output: 101 tests passing (44-test v1.1 floor preserved), lint
+`0 errors / 0 warnings`, zero forbidden dependencies, release APK 143196 bytes
+at v1.2.0 under the < 200000 byte ceiling (unless an intentional app change
+updates it).

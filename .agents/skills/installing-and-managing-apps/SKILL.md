@@ -104,10 +104,19 @@ adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS
 adb shell am start -S -W -n com.monoui.app/.MainActivity
 ```
 
-`scripts/verify_device.sh` automates this sequence plus captures the original
-Motorola theme setting into `backup_moto_theme.txt`, runs crash/`SecurityException`
-checks, and prints a manual restore checklist command; it never executes the
-restore itself.
+`scripts/verify_device.sh` is device-agnostic and automates the full QA flow:
+it prints the device manufacturer/model/API and asserts API >= 31, backs up the
+current `theme_customization_overlay_packages` value into
+`/tmp/monoui-qa/backup_theme.txt`, verifies install-time `SET_WALLPAPER` and
+forbidden-permission absence, revokes and verifies `WRITE_SECURE_SETTINGS`
+absence before the permission-less cold launch, grants and verifies the
+permission for the relaunch, runs fail-closed logcat crash/ANR/SecurityException
+checks, exercises Pure Monochrome and procedural B&W wallpaper apply through the
+live UI (asserting API-tier theme keys, `dumpsys wallpaper` state change, and
+theme preservation), restores the original theme backup with remote-shell-safe
+quoting plus read-back verification, and prints the on-device checklist. Its
+`--self-test` mode runs offline large-dump and tier-assertion fixtures without a
+device.
 
 ## Mandatory rules
 

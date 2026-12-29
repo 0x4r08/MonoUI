@@ -7,22 +7,33 @@ description: Use for MonoUI B&W wallpaper converter work on gallery photos, Imag
 
 Read `references/color-matrix-math.md` before editing or authoring any
 ColorMatrix constant, center-crop calculation, power-of-two sampling loop, or
-procedural noise generator. It is the normative math contract for planned
+procedural noise generator. It is the normative math contract for the live
 v1.2.0 Wallpaper Studio code.
 
-## Live repo ground truth (v1.1.0)
+## Live repo ground truth (v1.2.0)
 
-- No wallpaper decode or bitmap pipeline exists yet. Wallpaper Studio and its
-  Activity/helper classes are planned v1.2.0 features and are not present in
-  the live tree; label them as planned in code reviews and docs.
+- Live Wallpaper Studio: `app/src/main/java/com/monoui/app/core/WallpaperEngine.java`
+  runs gallery decode/filter/apply and zero-asset procedural generation
+  (`PURE_AMOLED`, `MINIMAL_GRID`, `MONO_NOISE`, `VIGNETTE_SLATE`) on one
+  single-thread executor, targets `BOTH`/`HOME`/`LOCK` via
+  `WallpaperManager.setBitmap(bitmap, null, true, flags)`, and posts previews
+  and apply results through `Handler(Looper.getMainLooper())`.
+  `app/src/main/java/com/monoui/app/core/WallpaperMath.java` owns the pure
+  Rec.601 matrices, crop rect (`left, top, right, bottom`), downsample factor,
+  target bounds, and deterministic noise; `WallpaperMathTest` locks them.
+  `app/src/main/java/com/monoui/app/ui/WallpaperSectionView.java` exposes the
+  picker, filters, procedural swatches, target chips, and guarded Apply button;
+  `app/src/main/java/com/monoui/app/ui/PreviewCard.java` draws the cached
+  backdrop bitmap behind the preview controls. `MainActivity.onDestroy()`
+  shuts the executor down and clears/recycles the cached preview bitmap.
 - Live theme write path: `MainActivity` calls `ThemeEngine.applyTheme`, which
   captures the first-run backup with `PresetStore.saveBackupIfAbsent` and
-  merges the setting through `ThemeJsonMerger.merge`.
+  merges the setting through `ThemeJsonMerger.mergeForApi(..., sdkInt)`.
 - `app/src/main/java/com/monoui/app/core/ThemeJsonMerger.java` defines
   `ThemeJsonMerger.KEY_COLOR_SOURCE` as
-  `"android.theme.customization.color_source"`. Its `merge` method writes
-  `"preset"` (`COLOR_SOURCE_PRESET`, private in live v1.1.0) and preserves
-  every unrelated key.
+  `"android.theme.customization.color_source"`. Its merge paths write
+  `"preset"` and preserve every unrelated OEM key; the four managed color keys
+  are `system_palette`, `accent_color`, `theme_style`, and `color_source`.
 - `app/src/main/java/com/monoui/app/core/ThemeEngine.java` owns
   `SETTING_KEY = "theme_customization_overlay_packages"`. Never bypass it with
   direct `Settings.Secure` writes from wallpaper code.
@@ -76,6 +87,10 @@ v1.2.0 Wallpaper Studio code.
 - After decode, assert the bitmap is software-backed, mutable (`isMutable()`),
   and its long edge fits the cap; fail closed with an error message instead of
   allocating oversized output.
+- Live `WallpaperEngine.decodeSoftwareBitmap` applies the 3840px long-edge
+  safety cap plus a 1024px preview cap for thumbnail decode, always requests
+  `ALLOCATOR_SOFTWARE` and `setMutableRequired(true)`, and rejects HARDWARE or
+  immutable/failed bitmaps.
 
 ### 3. Bulk pixel work and procedural noise
 
@@ -104,9 +119,12 @@ v1.2.0 Wallpaper Studio code.
 
 - Determine device class from `Configuration.smallestScreenWidthDp >= 600`.
 - On phones (smallest width below 600dp), normalize output to a portrait
-  wallpaper frame: height greater than width, matching the display aspect.
+  wallpaper frame: height greater than width, matching the display aspect, even
+  when applied while temporarily rotated to landscape.
 - On tablets and foldables at 600dp or wider, preserve the source's natural
-  bounds/aspect and cap the long edge at 3840px; never stretch.
+  bounds/aspect and cap the long edge at 3840px; never stretch. Live
+  `WallpaperMath.computeTargetWallpaperBounds` implements this with a
+  1080x2400 fallback for invalid window bounds.
 - Compute center-crop with the reference invariants: `scale` is the maximum of
   width and height scale factors; wider sources crop X, taller sources crop Y;
   use long integer math and clamp to source bounds. Never upscale past source
@@ -139,16 +157,18 @@ v1.2.0 Wallpaper Studio code.
 - Wallpaper updates must not clobber theme settings. Never write
   `Settings.Secure` `theme_customization_overlay_packages` directly from
   wallpaper code.
-- Live `ThemeEngine.applyTheme` writes through `ThemeJsonMerger.merge`, which
-  sets `KEY_COLOR_SOURCE` to `"preset"` and preserves unrelated keys. Any
-  planned v1.2.0 Wallpaper Studio theme touch must route through that
-  merger/engine path and must not clobber managed keys or `color_source`.
+- Live `ThemeEngine.applyTheme` writes through `ThemeJsonMerger.mergeForApi`
+  using `Build.VERSION.SDK_INT`, sets `KEY_COLOR_SOURCE` to `"preset"`, and
+  preserves unrelated keys. `WallpaperEngine` never touches
+  `theme_customization_overlay_packages`; any future theme touch must route
+  through the merger/engine path and must not clobber managed keys or
+  `color_source`.
 - Verify after every wallpaper update that the live setting JSON still has
   `"android.theme.customization.color_source": "preset"` and unrelated keys
-  survive. Add a JVM unit test around `ThemeJsonMerger.merge` or the new merge
-  helper; never weaken `ThemeJsonMergerTest`.
-- Do not change the `ThemeEngine.applyTheme` or `ThemeJsonMerger.merge`
-  contracts to accommodate wallpaper code.
+  survive. Keep the tiered `ThemeJsonMergerTest` coverage and `verify_device.sh`
+  preservation check; never weaken them.
+- Do not change the `ThemeEngine.applyTheme`, `ThemeJsonMerger.merge`, or
+  `ThemeJsonMerger.mergeForApi` contracts to accommodate wallpaper code.
 
 ### 9. Verification gate
 
@@ -166,11 +186,12 @@ java -version                # must report 17.x
 .agents/skills/adversarial-android-review/scripts/run_full_gate.sh
 ```
 
-- Pass criteria: unit tests stay at or above the 44-test baseline, lint remains
-  0 errors / 0 warnings, release APK stays under 200000 bytes, and the full
-  gate exits 0 with passing budget and IPC audit results.
-- For any logic defect found while adding Wallpaper Studio, write the failing
-  regression test first, then fix the root cause; use
+- Pass criteria: unit tests stay at or above the 44-test v1.1 floor (101 tests
+  live at v1.2.0), lint remains 0 errors / 0 warnings, release APK stays under
+  200000 bytes (v1.2.0 baseline 143196), and the full gate exits 0 with passing
+  budget and IPC audit results.
+- For any logic defect found in Wallpaper Studio, write the failing regression
+  test first, then fix the root cause; use
   `.agents/skills/adversarial-android-review/SKILL.md` before tagging v1.2.0.
 
 ## Forbidden shortcuts
@@ -182,5 +203,5 @@ java -version                # must report 17.x
 - Skipping `recycle()` on any intermediate bitmap or leaking an Activity
   through a non-static callback after `onDestroy()`.
 - Reimplementing theme JSON writes, dropping `"color_source": "preset"`, or
-  dropping unrelated Motorola keys.
+  dropping unrelated OEM keys.
 - Adding image libraries or XML layouts to dodge framework bitmap work.

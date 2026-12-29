@@ -58,16 +58,19 @@ adb shell wm density reset
 
 `wm size`/`wm density` trigger a configuration change and recreate the foreground
 Activity. For MonoUI this must exercise `MainActivity.onSaveInstanceState`/`onRestoreInstanceState`
-and keep editor input state without crashing. The 600dp centered-column
-tablet/foldable layout is a planned v1.2.0 requirement and is not present in
-live v1.1.0; do not claim or assert that branch on live.
+and keep editor input state without crashing. Live v1.2.0 implements the 600dp
+centered-column tablet/foldable layout through `UiFactory.cappedContentWidth`;
+this configuration exercises both Activity recreation/state preservation and the
+centered column.
 
 ### Foldable or tablet layout test on API 36 emulator
 
 Calculate width in dp as `pixels / (density / 160)`. `1280x1600` at density `320`
 is `640x800dp` (tablet width). `1080x2400` at density `420` is `411x914dp` (phone).
-On live v1.1.0, this 640dp configuration verifies Activity recreation and state
-preservation only, not a 600dp centered column.
+On live v1.2.0, this 640dp configuration verifies Activity recreation and state
+preservation and that the content column is capped at 600dp centered
+(600dp = 1200px at density 320; on a wider 2560x1600 profile the column stays
+1200px wide centered with side margins).
 
 ```bash
 SERIAL=emulator-5554            # replace with the serial from: adb devices
@@ -133,8 +136,9 @@ adb shell cmd appops set com.monoui.app RUN_IN_BACKGROUND deny
 
 - [ ] `settings get global window_animation_scale` returns `0` or `0.0`.
 - [ ] Every `wm size`/`wm density` override has matching `reset` commands.
-- [ ] The 640dp-wide MonoUI launch keeps state across recreation; the centered
-      max-600dp column is a planned v1.2.0 requirement absent from live v1.1.0.
+- [ ] The 640dp-wide MonoUI launch keeps state across recreation and centers a
+      content column capped at 600dp (verify via UI hierarchy bounds on a wide
+      `wm size` profile such as 2560x1600 at density 320).
 - [ ] No `svc wifi`/`svc bluetooth`/`svc data` remains in scripts.
 
 ## References

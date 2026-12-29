@@ -11,22 +11,29 @@ a real violation. PASS requires zero defects. Read `references/review-rubric.md`
 for the 7-dimension rubric, baseline evidence, output format, and self-healing
 loop before judging any change.
 
-## Live baseline (v1.1.0)
+## Live baseline (v1.2.0)
 
-- Unit tests: 44 passing (`ColorMathTest` 18 + `ThemeJsonMergerTest` 26) under
-  `app/src/test/java/com/monoui/app/core/`.
+- Unit tests: 101 passing across `ColorMathTest` (18), `ThemeJsonMergerTest`
+  (35), `ApiCapabilitiesTest` (6), `OemProfileTest` (9), `WallpaperMathTest`
+  (20), `IconCommandParserTest` (8), and `CommandRunnerTest` (5) under
+  `app/src/test/java/com/monoui/app/core/`; the 44-test v1.1 floor remains
+  covered by `ColorMathTest` and `ThemeJsonMergerTest`.
 - `lintRelease`: 0 errors / 0 warnings.
-- Release APK: exactly 100796 bytes; ceiling is 200000 bytes.
+- Release APK: 143196 bytes at the v1.2.0 baseline; hard ceiling 200000 bytes.
 - Runtime deps frozen to `dev.rikka.shizuku:api:13.1.5` and
   `dev.rikka.shizuku:provider:13.1.5`; compileOnly
   `androidx.annotation:annotation:1.3.0`; test deps JUnit 4.13.2 and
   `org.json:json:20240303`.
 - `git diff app/` must be empty for skill-only setup work. Any app change must
   be an intentional, versioned feature with updated evidence, not review drift.
-- Live source paths are under `app/src/main/java/com/monoui/app/`; manifest
-  `app/src/main/AndroidManifest.xml`; AIDL
+- Live source paths are under `app/src/main/java/com/monoui/app/`; pure logic
+  classes include `ApiCapabilities`, `OemProfile`, `WallpaperMath`,
+  `IconCommandParser`, and `CommandRunner`; live engines include `ThemeEngine`,
+  `WallpaperEngine`, `IconThemeEngine`, `ShizukuGrantService`,
+  `ShizukuGranter`; manifest `app/src/main/AndroidManifest.xml`; AIDL
   `app/src/main/aidl/com/monoui/app/grant/IPrivilegeService.aidl`; R8 rules
-  `app/proguard-rules.pro`; build config `app/build.gradle.kts`.
+  `app/proguard-rules.pro`; build config `app/build.gradle.kts`;
+  device script `scripts/verify_device.sh` (with `--self-test` fixtures).
 
 ## Mandatory rules
 
@@ -131,9 +138,13 @@ Use `references/review-rubric.md` for full checklists:
 
 Ground every check in live classes and paths:
 `MainActivity`, `ThemeEngine`, `ThemeJsonMerger`, `PresetStore`, `ColorMath`,
-`GrayscaleEngine`, `ShizukuGranter`, `ShizukuGrantService`, the AIDL, tiles,
-`app/proguard-rules.pro`, and `scripts/verify_device.sh`. Label planned v1.2.0
-features and classes as planned, not present.
+`GrayscaleEngine`, `CommandRunner`, `ShizukuGranter`, `ShizukuGrantService`,
+`IconThemeEngine`, `IconCommandParser`, `ApiCapabilities`, `OemProfile`,
+`WallpaperEngine`, `WallpaperMath`, `PreviewCard`, `WallpaperSectionView`,
+`IconThemeSectionView`, the AIDL, tiles, `app/proguard-rules.pro`, and
+`scripts/verify_device.sh`. v1.2.0 universal features and classes are live;
+label only genuinely future work as planned rather than claiming live classes
+are absent.
 
 ### 7. Self-healing loop and exit condition
 

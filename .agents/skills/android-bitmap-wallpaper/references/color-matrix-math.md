@@ -1,9 +1,9 @@
 # ColorMatrix, Crop, Sampling, and Noise Math Reference
 
-Normative math contract for MonoUI's planned v1.2.0 Wallpaper Studio
-(`WallpaperStudioActivity` and its helpers are planned v1.2.0, not present in
-live v1.1.0). Any bitmap path added to app code must follow these formulas and
-the live `ColorMath` Rec.601 weights.
+Normative math contract for MonoUI v1.2.0's live Wallpaper Studio
+(`WallpaperMath`, `WallpaperEngine`, `WallpaperSectionView`, and preview
+backdrop code). Any bitmap path in app code must follow these formulas and the
+live `ColorMath` Rec.601 weights; unit tests lock them in `WallpaperMathTest`.
 
 ## 1. Rec.601 luminance
 
@@ -152,9 +152,12 @@ scale = max(targetW / W, targetH / H)
   rectangle aspect must equal `targetW:targetH` within integer rounding.
 - Draw with `Canvas.drawBitmap(src, srcRect, dstRect, paint)` using checked
   integer rectangles so source pixels stay in bounds.
+- Live `WallpaperMath.computeCenterCropRect` returns `[left, top, right, bottom]`
+  (right/bottom exclusive) so the result maps directly to `android.graphics.Rect`;
+  all four arguments must be positive or `IllegalArgumentException` is thrown.
 
 ```java
-static int[] centerCropRect(int srcW, int srcH, int targetW, int targetH) {
+public static int[] computeCenterCropRect(int srcW, int srcH, int targetW, int targetH) {
     if (srcW <= 0 || srcH <= 0 || targetW <= 0 || targetH <= 0) {
         throw new IllegalArgumentException("Dimensions must be positive");
     }
@@ -162,18 +165,24 @@ static int[] centerCropRect(int srcW, int srcH, int targetW, int targetH) {
     long sh = srcH;
     long tw = targetW;
     long th = targetH;
+    long cropW;
+    long cropH;
+    long cropX;
+    long cropY;
     if (sw * th >= sh * tw) {
         // Wider source: height-limited, crop X.
-        long cropW = Math.max(1L, Math.min(sw, (tw * sh) / th));
-        long cropH = sh;
-        long cropX = (sw - cropW) / 2L;
-        return new int[] {(int) cropX, 0, (int) cropW, (int) cropH};
+        cropW = Math.max(1L, Math.min(sw, (tw * sh) / th));
+        cropH = sh;
+        cropX = (sw - cropW) / 2L;
+        cropY = 0L;
+    } else {
+        // Taller source: width-limited, crop Y.
+        cropW = sw;
+        cropH = Math.max(1L, Math.min(sh, (th * sw) / tw));
+        cropX = 0L;
+        cropY = (sh - cropH) / 2L;
     }
-    // Taller source: width-limited, crop Y.
-    long cropW = sw;
-    long cropH = Math.max(1L, Math.min(sh, (th * sw) / tw));
-    long cropY = (sh - cropH) / 2L;
-    return new int[] {0, (int) cropY, (int) cropW, (int) cropH};
+    return new int[] {(int) cropX, (int) cropY, (int) (cropX + cropW), (int) (cropY + cropH)};
 }
 ```
 
@@ -192,10 +201,10 @@ Invariants to unit-test:
 `ImageDecoder.setTargetSampleSize(int)` accepts a positive sample size; use
 only powers of two for predictable decoding: 1, 2, 4, 8, 16, 32, and so on.
 
-- Given header bounds `W`, `H` and a positive cap `C`, the smallest sample `s`
-  is the first power of two where `ceil(max(W, H) / s)` is at most `C`.
-- Equivalently, since both axes scale by `s`, check `max(W, H)` divided by
-  `s` with ceiling division.
+- Live signature: `WallpaperMath.computeDownsampleFactor(int srcW, int srcH,
+  int reqW, int reqH)` validates all four dimensions are positive, uses
+  `cap = max(3840, reqW, reqH)` to avoid 50MP/108MP OOM, and returns the
+  smallest power-of-two sample `s` where `ceil(max(srcW, srcH) / s) <= cap`.
 - Apply `setTargetSampleSize(sample)`,
   `setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)`, and
   `setMutableRequired(true)` in `onHeaderDecoded` before decode work allocates
@@ -205,18 +214,21 @@ only powers of two for predictable decoding: 1, 2, 4, 8, 16, 32, and so on.
   (or copy into an explicitly allocated mutable `ARGB_8888` destination).
   `getPixels()` can read an immutable software bitmap, but `setPixels()` on an
   immutable or HARDWARE bitmap throws `IllegalStateException`.
-- After decode, verify `max(bitmap.getWidth(), bitmap.getHeight())` is at most
-  `C`, and that the bitmap is software-backed and mutable; fail closed
-  otherwise.
+- After decode, verify `max(bitmap.getWidth(), bitmap.getHeight())` is within
+  the allowed cap (at least `max(3840, max(reqW, reqH))`), and that the bitmap
+  is software-backed and mutable; fail closed otherwise.
 - Never decode full resolution then scale; never pick a non-power-of-two.
-- Phones use their normalized portrait cap; tablets/foldables use cap 3840.
+- Phones use their normalized portrait target; tablets/foldables preserve
+  natural bounds capped at 3840. Preview decode additionally tightens to a
+  1024px long edge inside `WallpaperEngine`.
 
 ```java
-static int chooseSampleSize(int width, int height, int cap) {
-    if (width <= 0 || height <= 0 || cap <= 0) {
-        throw new IllegalArgumentException("Bounds and cap must be positive");
+public static int computeDownsampleFactor(int srcW, int srcH, int reqW, int reqH) {
+    if (srcW <= 0 || srcH <= 0 || reqW <= 0 || reqH <= 0) {
+        throw new IllegalArgumentException("Dimensions must be positive");
     }
-    long maxDim = Math.max(width, height);
+    long maxDim = Math.max(srcW, srcH);
+    long cap = Math.max(3840, Math.max(reqW, reqH));
     long sample = 1L;
     while ((maxDim + sample - 1L) / sample > cap) {
         sample <<= 1;
@@ -228,9 +240,10 @@ static int chooseSampleSize(int width, int height, int cap) {
 }
 ```
 
-- `12000x9000` (108MP class) with cap 3840: sample 1 gives 12000, sample 2
-  gives 6000, sample 4 gives 3000, so result is 4.
-- A source already within the cap returns sample 1.
+- `12000x9000` (108MP class) with cap at least 3840: sample 1 gives 12000,
+  sample 2 gives 6000, sample 4 gives 3000, so result is 4.
+- A source already within the cap (for example 3840x2160 4K or tiny/exact
+  sources) returns sample 1.
 - Apply the same sample computation per source bounds; never assume a fixed
   sample for all photos.
 
@@ -257,27 +270,45 @@ x ^= x << 5;
 - Identical seed, dimensions, and algorithm must produce an identical bitmap
   across runs and devices. Never consume time-based or unseeded randomness.
   If a random seed is desired, persist it for reproducibility and tests.
+- Live `WallpaperMath.generateNoisePixels(int width, int height, int seed,
+  int minLum, int maxLum)` clamps `minLum`/`maxLum` to 0..255 (swapping if
+  inverted), maps the xorshift byte into `[minLum, maxLum]`, and packs opaque
+  gray pixels; width/height must be positive.
 
 ```java
-static void fillNoise(Bitmap bitmap, int seed) {
-    int x = (seed == 0) ? 0x6D2B79F5 : seed;
-    int w = bitmap.getWidth();
-    int h = bitmap.getHeight();
-    int[] pixels = new int[w * h];
-    for (int i = 0; i < pixels.length; i++) {
+public static int[] generateNoisePixels(int width, int height, int seed, int minLum, int maxLum) {
+    if (width <= 0 || height <= 0) {
+        throw new IllegalArgumentException("Dimensions must be positive");
+    }
+    int low = clampChannel(minLum);
+    int high = clampChannel(maxLum);
+    if (low > high) {
+        int swap = low;
+        low = high;
+        high = swap;
+    }
+    int x = seed == 0 ? 0x6D2B79F5 : seed;
+    int span = high - low;
+    int pixelCount = width * height;
+    int[] pixels = new int[pixelCount];
+    for (int i = 0; i < pixelCount; i++) {
         x ^= x << 13;
         x ^= x >>> 17;
         x ^= x << 5;
-        int v = x & 0xFF;
-        pixels[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+        int raw = x & 0xFF;
+        int lum = low + (int) (((long) raw * span) / 255);
+        pixels[i] = 0xFF000000 | (lum << 16) | (lum << 8) | lum;
     }
-    bitmap.setPixels(pixels, 0, w, 0, 0, w, h);
+    return pixels;
 }
 ```
 
 - Bitmap must be software-backed mutable `ARGB_8888` (`setMutableRequired(true)`
   during decode or a mutable copy); `setPixels` on a HARDWARE or immutable
   bitmap throws and crashes the job.
-- Run `fillNoise` on the single-thread `ExecutorService`, never the main thread.
+- `WallpaperEngine` calls `generateNoisePixels` on its single-thread
+  `ExecutorService` (seed `0x4D4F495A`, luminance 6..44) and writes the array
+  to the output bitmap with one `Bitmap.setPixels` call, never on the main thread.
 - Test determinism: same seed twice yields equal pixel arrays; distinct nonzero
-  seeds diverge; alpha byte is always `0xFF`.
+  seeds diverge; alpha byte is always `0xFF`; zero seed uses the fixed nonzero
+  fallback; values stay inside the requested luminance bounds.
