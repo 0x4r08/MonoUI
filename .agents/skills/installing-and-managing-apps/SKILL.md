@@ -104,7 +104,10 @@ adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS
 adb shell am start -S -W -n com.monoui.app/.MainActivity
 ```
 
-`scripts/verify_device.sh` automates this plus theme backup/restore and crash checks.
+`scripts/verify_device.sh` automates this sequence plus captures the original
+Motorola theme setting into `backup_moto_theme.txt`, runs crash/`SecurityException`
+checks, and prints a manual restore checklist command; it never executes the
+restore itself.
 
 ## Mandatory rules
 

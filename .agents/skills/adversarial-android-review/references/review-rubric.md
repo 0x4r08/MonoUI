@@ -245,10 +245,11 @@ Checklist:
 - No bitmap decoding, pixel loop, or `WallpaperManager.setBitmap()` on the main
   thread; use one single-thread `ExecutorService` shut down in `onDestroy()`
   and guard UI callbacks with `!isFinishing() && !isDestroyed()`.
-- Decode only with `ImageDecoder` using `ALLOCATOR_SOFTWARE` and a power-of-two
-  `setTargetSampleSize` computed from header bounds and cap (1, 2, 4, 8, 16,
-  ... smallest keeping capped dimension within cap). No `BitmapFactory`
-  full-resolution decode, no HARDWARE bitmaps, no 108MP OOM path.
+- Decode only with `ImageDecoder` using `ALLOCATOR_SOFTWARE`,
+  `setMutableRequired(true)`, and a power-of-two `setTargetSampleSize` computed
+  from header bounds and cap (1, 2, 4, 8, 16, ... smallest keeping capped
+  dimension within cap). No `BitmapFactory` full-resolution decode, no HARDWARE
+  or immutable bitmaps, no 108MP OOM path.
 - Bulk pixel work only: one `getPixels()` and one `setPixels()`; deterministic
   xorshift32 noise uses nonzero 32-bit seed, exact 13/17/5 shifts, `x & 0xFF`
   byte, opaque ARGB array, single `setPixels` call, identical seed equals

@@ -15,8 +15,11 @@ For MonoUI-specific QA order and cleanup, read
 - Read-only against MonoUI source. Never edit `app/src/main/**` or
   `app/build.gradle.kts` from emulator scripts.
 - Write temporary UI dumps, screenshots, and logs under `/tmp/monoui-qa`.
-- Scripts target the single connected device automatically; if multiple devices
-  are connected, pass `--serial SERIAL` on each command.
+- ADB device scripts (`app_launcher.py`, `log_monitor.py`, `screen_mapper.py`,
+  `navigator.py`, `gesture.py`, `keyboard.py`) target the single connected
+  device automatically; if multiple devices are connected, pass
+  `--serial SERIAL` on those commands. `build_and_test.py`,
+  `emulator_manage.py`, and `emu_health_check.sh` do not take `--serial`.
 
 ## Quick start
 
@@ -46,12 +49,12 @@ for machine-readable output. Shared ADB helpers live in `scripts/common.py`.
 |---|---|---|
 | `scripts/emu_health_check.sh` | Check env, ADB, emulator, JDK, Python, devices | `--help` |
 | `scripts/build_and_test.py` | Gradle wrapper for build and test tasks | `--task`, `--test`, `--clean`, `--verbose` |
-| `scripts/log_monitor.py` | Filtered `adb logcat` monitoring (Python-side `--grep`) | `--package`, `--tag`, `--priority`, `--grep`, `--clear` |
-| `scripts/screen_mapper.py` | Dump UI hierarchy and list interactive nodes | `--verbose`, `--json` |
-| `scripts/navigator.py` | Find and act by text, id, or class | `--find-text`, `--find-id`, `--find-class`, `--index`, `--tap`, `--enter-text`, `--tap-at` |
-| `scripts/gesture.py` | Swipes, scrolls, directions | `--swipe`, `--scroll`, `--duration` |
-| `scripts/keyboard.py` | Key events and text input | `--key`, `--text` |
-| `scripts/app_launcher.py` | Launch, terminate, install, uninstall, list | `--launch`, `--activity`, `--terminate`, `--install`, `--uninstall`, `--list`, `--state` |
+| `scripts/log_monitor.py` | Filtered `adb logcat` monitoring (Python-side `--grep`) | `--package`, `--tag`, `--priority`, `--grep`, `--clear`, `--serial` |
+| `scripts/screen_mapper.py` | Dump UI hierarchy and list interactive nodes | `--verbose`, `--json`, `--serial` |
+| `scripts/navigator.py` | Find and act by text, id, or class | `--find-text`, `--find-id`, `--find-class`, `--index`, `--tap`, `--enter-text`, `--tap-at`, `--serial` |
+| `scripts/gesture.py` | Swipes, scrolls, directions | `--swipe`, `--scroll`, `--duration`, `--serial` |
+| `scripts/keyboard.py` | Key events and text input | `--key`, `--text`, `--serial` |
+| `scripts/app_launcher.py` | Launch, terminate, install, uninstall, list | `--launch`, `--activity`, `--terminate`, `--install`, `--uninstall`, `--list`, `--state`, `--serial` |
 | `scripts/emulator_manage.py` | List, boot, shutdown AVDs | `--list`, `--boot`, `--shutdown` |
 
 ## Expected workflow
@@ -71,8 +74,8 @@ for machine-readable output. Shared ADB helpers live in `scripts/common.py`.
 
 ## Common patterns
 
-- **Auto-device detection**: omit serial when one device is attached; pass
-  `--serial SERIAL` when several are attached.
+- **Auto-device detection**: for scripts that accept `--serial`, omit it when
+  one device is attached; pass `--serial SERIAL` when several are attached.
 - **Output formats**: concise human output by default; `screen_mapper.py --json`
   emits machine-readable JSON.
 - **Semantic navigation**: prefer text/resource-id/content-desc over coordinates.

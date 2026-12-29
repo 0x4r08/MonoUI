@@ -78,10 +78,40 @@ check_warning() {
     echo -e "${YELLOW}⚠${NC} $1"
 }
 
+TOOL_VERSION_OUTPUT=""
+verify_tool_version() {
+    local name="$1"
+    local executable="$2"
+    local flag="$3"
+    local output=""
+    local status=0
+    set +e
+    output="$("$executable" "$flag" 2>&1)"
+    status=$?
+    set -e
+    if (( status != 0 )); then
+        check_failed "$name version command failed (exit $status): $executable $flag"
+        return 1
+    fi
+    local first_line=""
+    IFS= read -r first_line <<< "$output" || true
+    if [[ -z "$first_line" ]]; then
+        check_failed "$name version command produced no output: $executable $flag"
+        return 1
+    fi
+    TOOL_VERSION_OUTPUT="$first_line"
+    return 0
+}
+
 # Check 1: ANDROID_HOME
 echo -e "${BLUE}[1/6]${NC} Checking ANDROID_HOME..."
 if [ -n "${ANDROID_HOME:-}" ]; then
-    check_passed "ANDROID_HOME is set to ${ANDROID_HOME:-}"
+    if [ -d "$ANDROID_HOME" ]; then
+        check_passed "ANDROID_HOME is set to $ANDROID_HOME"
+    else
+        check_failed "ANDROID_HOME is not a directory: $ANDROID_HOME"
+        echo "       Set ANDROID_HOME to a valid Android SDK directory."
+    fi
 else
     # Try to guess standard macOS and Linux SDK locations
     for sdk_candidate in "${HOME:-}/Library/Android/sdk" "${HOME:-}/Android/Sdk"; do
@@ -102,15 +132,20 @@ echo ""
 # Check 2: ADB
 echo -e "${BLUE}[2/6]${NC} Checking ADB (Android Debug Bridge)..."
 if command -v adb &> /dev/null; then
-    ADB_VERSION=$(adb --version 2>&1 | head -n 1 || true)
-    check_passed "ADB is installed ($ADB_VERSION)"
-    echo "       Path: $(command -v adb)"
+    ADB_BIN="$(command -v adb)"
+    if verify_tool_version "ADB" "$ADB_BIN" "--version"; then
+        check_passed "ADB is installed ($TOOL_VERSION_OUTPUT)"
+        echo "       Path: $ADB_BIN"
+    fi
 else
     # Check if inside standard path
     if [ -f "${ANDROID_HOME:-}/platform-tools/adb" ]; then
-        export PATH="$PATH:${ANDROID_HOME:-}/platform-tools"
-        check_warning "ADB found in SDK but not in PATH. Adding it temporarily."
-        check_passed "ADB is installed"
+        ADB_BIN="${ANDROID_HOME:-}/platform-tools/adb"
+        if verify_tool_version "ADB" "$ADB_BIN" "--version"; then
+            export PATH="$PATH:${ANDROID_HOME:-}/platform-tools"
+            check_warning "ADB found in SDK but not in PATH. Adding it temporarily."
+            check_passed "ADB is installed ($TOOL_VERSION_OUTPUT)"
+        fi
     else
         check_failed "ADB command not found"
         echo "       Ensure platform-tools is in your PATH."
@@ -121,13 +156,18 @@ echo ""
 # Check 3: Emulator
 echo -e "${BLUE}[3/6]${NC} Checking Android Emulator..."
 if command -v emulator &> /dev/null; then
-    EMULATOR_VERSION=$(emulator -version 2>&1 | head -n 1 || true)
-    check_passed "Emulator is installed ($EMULATOR_VERSION)"
+    EMULATOR_BIN="$(command -v emulator)"
+    if verify_tool_version "Emulator" "$EMULATOR_BIN" "-version"; then
+        check_passed "Emulator is installed ($TOOL_VERSION_OUTPUT)"
+    fi
 else
-     if [ -f "${ANDROID_HOME:-}/emulator/emulator" ]; then
-        export PATH="$PATH:${ANDROID_HOME:-}/emulator"
-        check_warning "Emulator found in SDK but not in PATH. Adding it temporarily."
-        check_passed "Emulator is installed"
+    if [ -f "${ANDROID_HOME:-}/emulator/emulator" ]; then
+        EMULATOR_BIN="${ANDROID_HOME:-}/emulator/emulator"
+        if verify_tool_version "Emulator" "$EMULATOR_BIN" "-version"; then
+            export PATH="$PATH:${ANDROID_HOME:-}/emulator"
+            check_warning "Emulator found in SDK but not in PATH. Adding it temporarily."
+            check_passed "Emulator is installed ($TOOL_VERSION_OUTPUT)"
+        fi
     else
         check_failed "Emulator command not found"
         echo "       Ensure emulator is in your PATH."

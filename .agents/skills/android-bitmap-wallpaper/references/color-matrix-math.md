@@ -196,11 +196,15 @@ only powers of two for predictable decoding: 1, 2, 4, 8, 16, 32, and so on.
   is the first power of two where `ceil(max(W, H) / s)` is at most `C`.
 - Equivalently, since both axes scale by `s`, check `max(W, H)` divided by
   `s` with ceiling division.
-- Apply `setTargetSampleSize(sample)` and
-  `setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)` in `onHeaderDecoded` before
-  decode work allocates pixels.
+- Apply `setTargetSampleSize(sample)`,
+  `setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)`, and
+  `setMutableRequired(true)` in `onHeaderDecoded` before decode work allocates
+  pixels. `decodeBitmap` returns an immutable software bitmap without
+  mutability requested (or copy into a mutable `ARGB_8888` destination);
+  immutable bitmaps throw `IllegalStateException` on bulk `setPixels()`.
 - After decode, verify `max(bitmap.getWidth(), bitmap.getHeight())` is at most
-  `C`; fail closed otherwise.
+  `C`, and that the bitmap is software-backed and mutable; fail closed
+  otherwise.
 - Never decode full resolution then scale; never pick a non-power-of-two.
 - Phones use their normalized portrait cap; tablets/foldables use cap 3840.
 
@@ -268,7 +272,8 @@ static void fillNoise(Bitmap bitmap, int seed) {
 }
 ```
 
-- Bitmap must be software-backed `ARGB_8888`; `setPixels` on a HARDWARE
+- Bitmap must be software-backed mutable `ARGB_8888` (`setMutableRequired(true)`
+  during decode or a mutable copy); `setPixels` on a HARDWARE or immutable
   bitmap throws and crashes the job.
 - Run `fillNoise` on the single-thread `ExecutorService`, never the main thread.
 - Test determinism: same seed twice yields equal pixel arrays; distinct nonzero

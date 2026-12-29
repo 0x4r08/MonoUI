@@ -37,12 +37,14 @@ Wear, TV, and Car skills were excluded.
   `common.ADB_PATH` discovery, tag-plus-priority filtering, and nonzero failure
   propagation in `log_monitor.py`, `/tmp/monoui-qa` output plus device dump
   cleanup and verbose output in `screen_mapper.py`, override-size preference in
-  `common.py`, Gradle working directory in `build_and_test.py`, JDK 17 and
-  javac validation in `emu_health_check.sh`, and clean missing-emulator errors in
-  `emulator_manage.py`. Removed nonfunctional upstream `--json` flags and
-  documentation from `app_launcher.py`, `build_and_test.py`, and
-  `emulator_manage.py`, plus other unsupported flag claims. Upstream license
-  retained.
+  `common.py`, Gradle working directory in `build_and_test.py`, `--list`
+  failure propagation in `app_launcher.py`, ANDROID_HOME directory plus
+  adb/emulator version validation and JDK 17/javac checks in
+  `emu_health_check.sh`, and clean missing-emulator errors plus AVD validation
+  and immediate boot-failure detection in `emulator_manage.py`. Removed
+  nonfunctional upstream `--json` flags and documentation from
+  `app_launcher.py`, `build_and_test.py`, and `emulator_manage.py`, plus other
+  unsupported flag claims. Upstream license retained.
 - **No fallback needed:** all three upstream repositories were reachable and
   contained valid `SKILL.md` files, so the offline `android-adb-emulator-qa`
   fallback was not required.

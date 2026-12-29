@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -100,6 +101,8 @@ NEGATIVE_ROUTING_CASES = [
 ]
 
 EXCLUSION_RE = re.compile(r"\bdo\s+not\s+use\b", re.IGNORECASE)
+
+PLAIN_LEADING_INDICATORS = set("[{*&!|>'\"%@`#-?:,]}")
 
 STOPWORDS = set(
     """
@@ -197,13 +200,22 @@ def parse_frontmatter(text: str):
         if line.strip() == "" or line.lstrip().startswith("#"):
             i += 1
             continue
-        match = re.match(r"^([A-Za-z0-9_-]+):(?:\s*(.*))?$", line)
+        match = re.match(r"^([A-Za-z0-9_-]+):(.*)$", line)
         if not match:
             return None, f"unparseable frontmatter line {line_no}"
         key = match.group(1)
         if key in data:
             return None, f"duplicate frontmatter key {key!r} on line {line_no}"
-        rest = (match.group(2) or "").strip()
+        after = match.group(2)
+        if after == "":
+            rest = ""
+        elif after.startswith(" "):
+            rest = after.strip()
+        else:
+            return None, (
+                f"mapping value for key {key!r} on line {line_no} "
+                "must be separated from ':' by a space"
+            )
         i += 1
         if rest.startswith(">") or rest.startswith("|"):
             style = rest[0]
@@ -292,6 +304,11 @@ def parse_frontmatter(text: str):
             inner = collected[1:-1]
             data[key] = inner.replace("''", "'").strip()
             continue
+        if "\t" in after:
+            return None, (
+                f"plain scalar for key {key!r} on line {line_no} "
+                "must not contain tabs"
+            )
         collected = rest
         while i < len(block):
             candidate = block[i]
@@ -304,13 +321,33 @@ def parse_frontmatter(text: str):
                     f"tab indentation in plain scalar continuation for key {key!r} "
                     f"on line {i + 2}"
                 )
+            if "\t" in candidate:
+                return None, (
+                    f"plain scalar for key {key!r} on line {line_no} "
+                    "must not contain tabs"
+                )
             collected += " " + candidate.strip()
             i += 1
         value = collected.strip()
+        if "\t" in value:
+            return None, (
+                f"plain scalar for key {key!r} on line {line_no} "
+                "must not contain tabs"
+            )
+        if value and value[0] in PLAIN_LEADING_INDICATORS:
+            return None, (
+                f"plain scalar for key {key!r} on line {line_no} "
+                f"must not start with YAML indicator {value[0]!r}"
+            )
         if ": " in value or value.endswith(":"):
             return None, (
                 f"plain scalar for key {key!r} on line {line_no} "
                 "must not contain ': ' or end with ':'"
+            )
+        if re.search(r"(?:^|\s)#", value):
+            return None, (
+                f"plain scalar for key {key!r} on line {line_no} "
+                "must not contain comment markers"
             )
         data[key] = value
     return data, None
@@ -444,6 +481,64 @@ def color_matrix_problems(matrix_text: str, rubric_text: str):
     return problems
 
 
+def mutability_problems(skill_text: str, matrix_text: str, rubric_text: str):
+    problems = []
+    for label, text in (
+        ("android-bitmap-wallpaper/SKILL.md", skill_text),
+        ("color-matrix-math.md", matrix_text),
+        ("review-rubric.md", rubric_text),
+    ):
+        if "setMutableRequired(true)" not in text:
+            problems.append(f"{label} must require setMutableRequired(true)")
+    if (
+        "ALLOCATOR_SOFTWARE" not in skill_text
+        or "setTargetSampleSize" not in skill_text
+    ):
+        problems.append(
+            "SKILL.md must mention ALLOCATOR_SOFTWARE and setTargetSampleSize with mutability"
+        )
+    return problems
+
+
+def run_mutability_contract(report: Report) -> None:
+    report.category("Bitmap mutability contract")
+    skill_path = SKILLS_DIR / "android-bitmap-wallpaper" / "SKILL.md"
+    matrix_path = (
+        SKILLS_DIR / "android-bitmap-wallpaper" / "references" / "color-matrix-math.md"
+    )
+    rubric_path = (
+        SKILLS_DIR / "adversarial-android-review" / "references" / "review-rubric.md"
+    )
+    try:
+        skill_text = read_text(skill_path)
+        matrix_text = read_text(matrix_path)
+        rubric_text = read_text(rubric_path)
+    except OSError as exc:
+        report.fail("bitmap mutability contract", f"read error: {exc}")
+        return
+    problems = mutability_problems(skill_text, matrix_text, rubric_text)
+    if problems:
+        for problem in problems:
+            report.fail("bitmap mutability contract", problem)
+    else:
+        report.ok(
+            "bitmap mutability contract",
+            "setMutableRequired(true) documented in SKILL, reference, and rubric",
+        )
+    bad_skill = skill_text.replace("setMutableRequired(true)", "")
+    bad_problems = mutability_problems(bad_skill, matrix_text, rubric_text)
+    if bad_problems:
+        report.ok(
+            "bitmap mutability negative proof",
+            "missing setMutableRequired(true) rejected",
+        )
+    else:
+        report.fail(
+            "bitmap mutability negative proof",
+            "missing setMutableRequired(true) was not rejected",
+        )
+
+
 def run_validator_self_tests(report: Report) -> None:
     report.category("Validator self-tests")
 
@@ -511,6 +606,36 @@ def run_validator_self_tests(report: Report) -> None:
         "self-test tab plain continuation rejected",
         "---\nname: demo\ndescription: plain first\n\tcontinued line\n---\nbody\n",
         "tab indentation",
+    )
+    expect_rejected(
+        "self-test mapping colon without space rejected",
+        "---\nname:demo\ndescription: plain\n---\nbody\n",
+        "separated",
+    )
+    for label, value in [
+        ("unclosed flow sequence", "[unclosed"),
+        ("alias", "*alias"),
+        ("reserved @", "@reserved"),
+        ("reserved percent", "%TAG"),
+        ("leading comment", "# comment"),
+        ("inline tab", "foo\tbar"),
+        ("whitespace comment", "value # comment"),
+    ]:
+        expect_rejected(
+            f"self-test plain {label} rejected",
+            f"---\nname: demo\ndescription: {value}\n---\nbody\n",
+            "plain scalar",
+        )
+    for indicator in ["- item", "? key", ": value", ", item", "] item", "} item", "&anchor", "!tag", "{flow}", "`tick"]:
+        expect_rejected(
+            f"self-test plain indicator {indicator[0]!r} rejected",
+            f"---\nname: demo\ndescription: {indicator}\n---\nbody\n",
+            "plain scalar",
+        )
+    expect_rejected(
+        "self-test plain continuation inline tab rejected",
+        "---\nname: demo\ndescription: plain\n  foo\tbar\n---\nbody\n",
+        "must not contain tabs",
     )
     expect_description(
         "self-test plain description accepted",
@@ -589,7 +714,14 @@ EMULATOR_CLI_EXPECTED = {
         "--serial",
     ],
     "build_and_test.py": ["--task", "--test", "--clean", "--verbose"],
-    "log_monitor.py": ["--package", "--tag", "--priority", "--grep", "--clear"],
+    "log_monitor.py": [
+        "--package",
+        "--tag",
+        "--priority",
+        "--grep",
+        "--clear",
+        "--serial",
+    ],
     "screen_mapper.py": ["--verbose", "--json", "--serial"],
     "navigator.py": [
         "--find-text",
@@ -599,9 +731,10 @@ EMULATOR_CLI_EXPECTED = {
         "--tap",
         "--enter-text",
         "--tap-at",
+        "--serial",
     ],
-    "gesture.py": ["--swipe", "--scroll", "--duration"],
-    "keyboard.py": ["--key", "--text"],
+    "gesture.py": ["--swipe", "--scroll", "--duration", "--serial"],
+    "keyboard.py": ["--key", "--text", "--serial"],
     "emulator_manage.py": ["--list", "--boot", "--shutdown"],
 }
 
@@ -725,6 +858,106 @@ def run_emulator_cli_contract(report: Report, help_outputs: dict) -> None:
             )
     if documented_rows == 0:
         report.fail("emulator SKILL table rows", "no documented script rows found")
+    for name in ("build_and_test.py", "emulator_manage.py"):
+        if "--serial" in help_outputs.get(name, ""):
+            report.fail(
+                f"cli serial unsupported {name}",
+                "--serial unexpectedly appears in --help",
+            )
+        else:
+            report.ok(
+                f"cli serial unsupported {name}",
+                "--serial absent from --help",
+            )
+    try:
+        health_help = subprocess.run(
+            [
+                "bash",
+                str(
+                    SKILLS_DIR
+                    / "android-emulator-skill"
+                    / "scripts"
+                    / "emu_health_check.sh"
+                ),
+                "--help",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env=script_env(),
+            check=False,
+        )
+    except Exception as exc:
+        report.fail("cli serial unsupported emu_health_check.sh", f"harness error: {exc}")
+    else:
+        if health_help.returncode == 0 and "--serial" not in health_help.stdout:
+            report.ok(
+                "cli serial unsupported emu_health_check.sh",
+                "--serial absent from --help",
+            )
+        else:
+            report.fail(
+                "cli serial unsupported emu_health_check.sh",
+                f"exit {health_help.returncode} or --serial advertised",
+            )
+
+
+def run_documentation_contracts(report: Report) -> None:
+    report.category("Documentation contracts")
+    try:
+        emulator_skill_text = read_text(
+            SKILLS_DIR / "android-emulator-skill" / "SKILL.md"
+        )
+    except OSError as exc:
+        report.fail("emulator SKILL serial docs", str(exc))
+    else:
+        serial_ok = (
+            "do not take `--serial`" in emulator_skill_text
+            and "`--serial SERIAL` on those commands" in emulator_skill_text
+            and "on each command" not in emulator_skill_text
+            and all(
+                name in emulator_skill_text
+                for name in (
+                    "build_and_test.py",
+                    "emulator_manage.py",
+                    "emu_health_check.sh",
+                )
+            )
+        )
+        if serial_ok:
+            report.ok(
+                "emulator SKILL serial docs",
+                "scoped to six serial-capable scripts; excludes build/emulator/health",
+            )
+        else:
+            report.fail(
+                "emulator SKILL serial docs",
+                "serial guidance must list serial-capable scripts and non-serial exceptions",
+            )
+    try:
+        install_text = read_text(
+            SKILLS_DIR / "installing-and-managing-apps" / "SKILL.md"
+        )
+    except OSError as exc:
+        report.fail("installing SKILL backup docs", str(exc))
+    else:
+        normalized_install = " ".join(install_text.lower().split())
+        backup_ok = (
+            "theme backup/restore" not in normalized_install
+            and "backup_moto_theme.txt" in install_text
+            and "manual restore" in normalized_install
+            and "never executes the restore" in normalized_install
+        )
+        if backup_ok:
+            report.ok(
+                "installing SKILL backup docs",
+                "describes backup capture and manual restore checklist only",
+            )
+        else:
+            report.fail(
+                "installing SKILL backup docs",
+                "must not claim automated restore; document backup file and manual checklist",
+            )
 
 
 def run_python_harness(code: str, timeout: int = 30):
@@ -1126,6 +1359,56 @@ print("BUILD_CWD_OK")
             detail[-1] if detail else f"exit {proc.returncode}",
         )
 
+    app_launcher_harness = f"""
+import contextlib, importlib.util, io, pathlib, subprocess, sys, types
+script_dir = pathlib.Path({script_dir_json})
+state = {{"fail": False}}
+common = types.ModuleType("common")
+common.resolve_serial = lambda serial=None: "emu-test"
+def fake_run(cmd, serial=None, check=True):
+    if state["fail"]:
+        raise subprocess.CalledProcessError(1, cmd)
+    return types.SimpleNamespace(stdout="package:com.monoui.app\\npackage:com.android.settings\\n", returncode=0)
+common.run_adb_command = fake_run
+sys.modules["common"] = common
+spec = importlib.util.spec_from_file_location("app_mod", script_dir / "app_launcher.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+launcher = mod.AppLauncher("emu-test")
+assert launcher.list_packages() == ["com.monoui.app", "com.android.settings"]
+sys.argv = ["app_launcher.py", "--list", "--serial", "emu-test"]
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    mod.main()
+assert "com.monoui.app" in buf.getvalue(), buf.getvalue()
+assert "com.android.settings" in buf.getvalue(), buf.getvalue()
+state["fail"] = True
+assert launcher.list_packages() is None
+sys.argv = ["app_launcher.py", "--list", "--serial", "emu-test"]
+errbuf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errbuf):
+        mod.main()
+except SystemExit as exc:
+    assert exc.code != 0, exc.code
+else:
+    raise AssertionError("app_launcher --list failure exited 0")
+assert "Error" in errbuf.getvalue(), errbuf.getvalue()
+print("APP_LIST_OK")
+"""
+    proc = run_python_harness(app_launcher_harness)
+    if proc.returncode == 0 and "APP_LIST_OK" in proc.stdout:
+        report.ok(
+            "app_launcher --list failure",
+            "failure exits nonzero with error; success prints packages and exits 0",
+        )
+    else:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        report.fail(
+            "app_launcher --list failure",
+            detail[-1] if detail else f"exit {proc.returncode}",
+        )
+
     jdk17_home = find_jdk17_home()
     if jdk17_home is None:
         report.fail(
@@ -1241,6 +1524,184 @@ print("BUILD_CWD_OK")
                         "emu_health_check Java8 rejected",
                         f"exit {proc8.returncode}; expected non-ready Summary rejecting Java 8",
                     )
+
+                def write_exec(path, content):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content, encoding="utf-8")
+                    os.chmod(path, 0o755)
+
+                def expect_health_failure(label, proc_x, expected):
+                    combined_x = proc_x.stdout + proc_x.stderr
+                    if (
+                        proc_x.returncode != 0
+                        and expected in combined_x
+                        and "Summary" in combined_x
+                        and "Checks failed" in combined_x
+                        and "Environment is ready" not in combined_x
+                    ):
+                        report.ok(label, expected)
+                    else:
+                        report.fail(
+                            label,
+                            f"exit {proc_x.returncode}; expected {expected!r} with non-ready Summary",
+                        )
+
+                # Invalid SDK path.
+                env_invalid_sdk = script_env()
+                env_invalid_sdk["ANDROID_HOME"] = str(
+                    Path(temp_dir) / "missing-sdk"
+                )
+                env_invalid_sdk["JAVA_HOME"] = str(jdk17_home)
+                env_invalid_sdk["PATH"] = (
+                    str(jdk17_home / "bin")
+                    + os.pathsep
+                    + env_invalid_sdk.get("PATH", "")
+                )
+                proc_invalid_sdk = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env_invalid_sdk,
+                    check=False,
+                )
+                expect_health_failure(
+                    "emu_health_check invalid SDK rejected",
+                    proc_invalid_sdk,
+                    "ANDROID_HOME is not a directory",
+                )
+
+                # Broken PATH adb wrapper (nonzero exit).
+                valid_sdk = Path(temp_dir) / "valid-sdk"
+                write_exec(
+                    valid_sdk / "emulator" / "emulator",
+                    '#!/bin/sh\necho "Android emulator version 36.1.0.0"\nexit 0\n',
+                )
+                broken_adb_bin = Path(temp_dir) / "broken-adb-bin"
+                write_exec(broken_adb_bin / "adb", "#!/bin/sh\nexit 1\n")
+                env_bad_adb = script_env()
+                env_bad_adb["ANDROID_HOME"] = str(valid_sdk)
+                env_bad_adb["JAVA_HOME"] = str(jdk17_home)
+                env_bad_adb["PATH"] = (
+                    str(broken_adb_bin)
+                    + os.pathsep
+                    + str(jdk17_home / "bin")
+                    + os.pathsep
+                    + env_bad_adb.get("PATH", "")
+                )
+                proc_bad_adb = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env_bad_adb,
+                    check=False,
+                )
+                expect_health_failure(
+                    "emu_health_check broken adb rejected",
+                    proc_bad_adb,
+                    "ADB version command failed",
+                )
+
+                # Broken PATH emulator wrapper (exit 0 with no output).
+                broken_emu_bin = Path(temp_dir) / "broken-emu-bin"
+                write_exec(
+                    broken_emu_bin / "adb",
+                    "#!/bin/sh\n"
+                    'case "$*" in\n'
+                    '  *"--version"*) echo "Android Debug Bridge version 1.0.41"; exit 0 ;;\n'
+                    '  *"devices"*) printf "List of devices attached\\n"; exit 0 ;;\n'
+                    "  *) exit 0 ;;\n"
+                    "esac\n",
+                )
+                write_exec(broken_emu_bin / "emulator", "#!/bin/sh\nexit 0\n")
+                valid_empty_sdk = Path(temp_dir) / "valid-empty-sdk"
+                valid_empty_sdk.mkdir()
+                env_bad_emu = script_env()
+                env_bad_emu["ANDROID_HOME"] = str(valid_empty_sdk)
+                env_bad_emu["JAVA_HOME"] = str(jdk17_home)
+                env_bad_emu["PATH"] = (
+                    str(broken_emu_bin)
+                    + os.pathsep
+                    + str(jdk17_home / "bin")
+                    + os.pathsep
+                    + env_bad_emu.get("PATH", "")
+                )
+                proc_bad_emu = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env_bad_emu,
+                    check=False,
+                )
+                expect_health_failure(
+                    "emu_health_check broken emulator rejected",
+                    proc_bad_emu,
+                    "Emulator version command produced no output",
+                )
+
+                # SDK-path branch: broken adb and broken emulator wrappers.
+                sdk_bad_adb = Path(temp_dir) / "sdk-bad-adb"
+                write_exec(
+                    sdk_bad_adb / "platform-tools" / "adb", "#!/bin/sh\nexit 1\n"
+                )
+                write_exec(
+                    sdk_bad_adb / "emulator" / "emulator",
+                    '#!/bin/sh\necho "Android emulator version 36.1.0.0"\nexit 0\n',
+                )
+                env_sdk_bad_adb = script_env()
+                env_sdk_bad_adb["ANDROID_HOME"] = str(sdk_bad_adb)
+                env_sdk_bad_adb["JAVA_HOME"] = str(jdk17_home)
+                env_sdk_bad_adb["PATH"] = (
+                    str(jdk17_home / "bin") + os.pathsep + "/usr/bin:/bin"
+                )
+                proc_sdk_bad_adb = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env_sdk_bad_adb,
+                    check=False,
+                )
+                expect_health_failure(
+                    "emu_health_check SDK adb broken rejected",
+                    proc_sdk_bad_adb,
+                    "ADB version command failed",
+                )
+
+                sdk_bad_emu = Path(temp_dir) / "sdk-bad-emu"
+                write_exec(
+                    sdk_bad_emu / "platform-tools" / "adb",
+                    "#!/bin/sh\n"
+                    'case "$*" in\n'
+                    '  *"--version"*) echo "Android Debug Bridge version 1.0.41"; exit 0 ;;\n'
+                    '  *"devices"*) printf "List of devices attached\\n"; exit 0 ;;\n'
+                    "  *) exit 0 ;;\n"
+                    "esac\n",
+                )
+                write_exec(
+                    sdk_bad_emu / "emulator" / "emulator", "#!/bin/sh\nexit 1\n"
+                )
+                env_sdk_bad_emu = script_env()
+                env_sdk_bad_emu["ANDROID_HOME"] = str(sdk_bad_emu)
+                env_sdk_bad_emu["JAVA_HOME"] = str(jdk17_home)
+                env_sdk_bad_emu["PATH"] = (
+                    str(jdk17_home / "bin") + os.pathsep + "/usr/bin:/bin"
+                )
+                proc_sdk_bad_emu = subprocess.run(
+                    ["bash", str(health_script)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=env_sdk_bad_emu,
+                    check=False,
+                )
+                expect_health_failure(
+                    "emu_health_check SDK emulator broken rejected",
+                    proc_sdk_bad_emu,
+                    "Emulator version command failed",
+                )
         except Exception as exc:
             report.fail("emu_health_check JDK17 zero devices", f"harness error: {exc}")
 
@@ -1277,8 +1738,131 @@ print("BUILD_CWD_OK")
                     "emulator_manage missing emulator",
                     f"expected clean nonzero error, exit={proc.returncode} output={combined.strip()[:200]!r}",
                 )
+            proc_shutdown = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(emulate_script),
+                    "--shutdown",
+                    "emulator-5554",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env=env,
+                cwd=str(emulate_script.parent),
+                check=False,
+            )
+            combined_shutdown = proc_shutdown.stdout + proc_shutdown.stderr
+            if (
+                proc_shutdown.returncode != 0
+                and "Traceback" not in combined_shutdown
+                and "Failed to shutdown" in combined_shutdown
+            ):
+                report.ok(
+                    "emulator_manage shutdown failure",
+                    "returns nonzero with clear error and no traceback",
+                )
+            else:
+                report.fail(
+                    "emulator_manage shutdown failure",
+                    f"exit {proc_shutdown.returncode} output={combined_shutdown.strip()[:200]!r}",
+                )
     except Exception as exc:
         report.fail("emulator_manage missing emulator", f"harness error: {exc}")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="monoui-emu-manage-test.") as temp_dir:
+            base = Path(temp_dir)
+            sdk = base / "sdk"
+            emulator_dir = sdk / "emulator"
+            emulator_dir.mkdir(parents=True)
+            pid_file = base / "emu.pid"
+            fake_emulator = emulator_dir / "emulator"
+            fake_emulator.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in\n'
+                '  *"-list-avds"*) printf "known\\nfailing\\n"; exit 0 ;;\n'
+                '  *"-version"*) echo "Android emulator version 36.1.0.0"; exit 0 ;;\n'
+                '  *"-avd unknown"*) echo "Unknown AVD" >&2; exit 1 ;;\n'
+                '  *"-avd failing"*) echo "emulator: ERROR: acceleration unavailable" >&2; exit 2 ;;\n'
+                '  *"-avd known"*) echo $$ > "$FAKE_EMULATOR_PID_FILE"; exec sleep 5 ;;\n'
+                "  *) exit 0 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_emulator, 0o755)
+            emu_script = (
+                SKILLS_DIR / "android-emulator-skill" / "scripts" / "emulator_manage.py"
+            )
+            env = script_env()
+            env["ANDROID_HOME"] = str(sdk)
+            env["FAKE_EMULATOR_PID_FILE"] = str(pid_file)
+
+            def run_emu(args):
+                return subprocess.run(
+                    [sys.executable, "-B", str(emu_script)] + args,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    env=env,
+                    cwd=str(emu_script.parent),
+                    check=False,
+                )
+
+            proc_unknown = run_emu(["--boot", "unknown"])
+            combined_unknown = proc_unknown.stdout + proc_unknown.stderr
+            unknown_ok = (
+                proc_unknown.returncode != 0
+                and "unknown AVD" in combined_unknown
+                and "started" not in combined_unknown.lower()
+            )
+            proc_fail = run_emu(["--boot", "failing"])
+            combined_fail = proc_fail.stdout + proc_fail.stderr
+            fail_ok = (
+                proc_fail.returncode != 0
+                and "failed to start" in combined_fail
+                and "acceleration unavailable" in combined_fail
+                and "started" not in combined_fail.lower()
+            )
+            proc_ok = run_emu(["--boot", "known"])
+            combined_ok = proc_ok.stdout + proc_ok.stderr
+            pid = None
+            if pid_file.exists():
+                try:
+                    pid = int(pid_file.read_text(encoding="utf-8").strip())
+                except ValueError:
+                    pid = None
+            success_ok = (
+                proc_ok.returncode == 0
+                and "started" in combined_ok
+                and pid is not None
+            )
+            if pid is not None:
+                try:
+                    os.kill(pid, 15)
+                except ProcessLookupError:
+                    pass
+                for _ in range(40):
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.05)
+            if unknown_ok and fail_ok and success_ok:
+                report.ok(
+                    "emulator_manage boot validation",
+                    "unknown AVD fails, immediate exit fails with detail, running process succeeds",
+                )
+            else:
+                report.fail(
+                    "emulator_manage boot validation",
+                    f"unknown_ok={unknown_ok} fail_ok={fail_ok} success_ok={success_ok} "
+                    f"unknown={combined_unknown.strip()[:120]!r} "
+                    f"fail={combined_fail.strip()[:160]!r} ok={combined_ok.strip()[:120]!r}",
+                )
+    except Exception as exc:
+        report.fail("emulator_manage boot validation", f"harness error: {exc}")
 
     screen_mapper_harness = f"""
 import contextlib, importlib.util, io, json, os, pathlib, sys, types
@@ -1830,6 +2414,8 @@ def main() -> int:
     # ------------------------------------------------------------------
     run_validator_self_tests(report)
     run_color_matrix_contract(report)
+    run_mutability_contract(report)
+    run_documentation_contracts(report)
 
     # ------------------------------------------------------------------
     # Frontmatter

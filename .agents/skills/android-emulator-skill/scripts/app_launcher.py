@@ -62,20 +62,20 @@ class AppLauncher:
             return False
 
     def list_packages(self, filter_str: str = None) -> list[str]:
-        """List installed packages."""
+        """List installed packages; return None on adb failure."""
+        cmd = ["shell", "pm", "list", "packages"]
+        if filter_str:
+            cmd.append(filter_str)
         try:
-            cmd = ["shell", "pm", "list", "packages"]
-            if filter_str:
-                cmd.append(filter_str)
-            
             result = run_adb_command(cmd, self.serial)
-            packages = []
-            for line in result.stdout.splitlines():
-                if line.startswith("package:"):
-                    packages.append(line.replace("package:", "").strip())
-            return packages
-        except subprocess.CalledProcessError:
-            return []
+        except (subprocess.CalledProcessError, OSError) as e:
+            print(f"Error listing packages: {e}", file=sys.stderr)
+            return None
+        packages = []
+        for line in (result.stdout or "").splitlines():
+            if line.startswith("package:"):
+                packages.append(line.replace("package:", "").strip())
+        return packages
 
     def get_app_state(self, package: str) -> str:
         """Get app state (running or not running)."""
@@ -107,8 +107,8 @@ def main():
 
     try:
         serial = resolve_serial(args.serial)
-    except RuntimeError as e:
-        print(f"Error: {e}")
+    except (RuntimeError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
     launcher = AppLauncher(serial)
@@ -139,6 +139,8 @@ def main():
 
     elif args.list:
         packages = launcher.list_packages()
+        if packages is None:
+            sys.exit(1)
         for pkg in packages:
             print(pkg)
             

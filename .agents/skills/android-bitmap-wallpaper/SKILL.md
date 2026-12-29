@@ -54,8 +54,12 @@ v1.2.0 Wallpaper Studio code.
 - Use `ImageDecoder.createSource(contentResolver, uri)` and
   `ImageDecoder.decodeBitmap(source, listener)` only.
 - In `onHeaderDecoded`, always call
-  `decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)` and
-  `decoder.setTargetSampleSize(sample)` before decode.
+  `decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)`,
+  `decoder.setMutableRequired(true)`, and `decoder.setTargetSampleSize(sample)`
+  before decode. `ImageDecoder.decodeBitmap` returns an immutable software
+  bitmap by default; bulk `getPixels()`/`setPixels()` or pixel transforms throw
+  `IllegalStateException` unless the bitmap is mutable (or copied into an
+  explicitly allocated mutable `ARGB_8888` destination).
 - HARDWARE bitmaps crash on `getPixels()`, `setPixels()`, and pixel work, and
   can change allocator defaults. Never permit the default allocator to choose
   them.
@@ -66,9 +70,9 @@ v1.2.0 Wallpaper Studio code.
 - Never call `BitmapFactory.decodeStream`, never decode a 108MP source at full
   resolution first, and never allocate an intermediate full-size copy before
   sampling.
-- After decode, assert the bitmap is software-backed and its long edge fits
-  the cap; fail closed with an error message instead of allocating oversized
-  output.
+- After decode, assert the bitmap is software-backed, mutable (`isMutable()`),
+  and its long edge fits the cap; fail closed with an error message instead of
+  allocating oversized output.
 
 ### 3. Bulk pixel work and procedural noise
 

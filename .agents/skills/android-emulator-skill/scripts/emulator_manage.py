@@ -9,6 +9,7 @@ import argparse
 import sys
 import subprocess
 import os
+import tempfile
 from common import run_adb_command
 
 def get_emulator_path():
@@ -72,7 +73,7 @@ def list_avds():
         return None
 
 def boot_avd(avd_name):
-    """Boot an AVD."""
+    """Boot a known AVD and fail if it exits immediately."""
     emu = get_emulator_path()
     if not emu:
         print(
@@ -80,19 +81,49 @@ def boot_avd(avd_name):
             file=sys.stderr,
         )
         return False
-    print(f"Booting {avd_name}...")
-    # Launch in background
-    try:
-        subprocess.Popen(
-            [emu, "-avd", avd_name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        print(f"Emulator {avd_name} started.")
-        return True
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"Failed to boot: {e}", file=sys.stderr)
+    avds = list_avds()
+    if avds is None:
         return False
+    if avd_name not in avds:
+        available = ", ".join(avds) if avds else "(none)"
+        print(
+            f"Error: unknown AVD {avd_name!r}. Available AVDs: {available}",
+            file=sys.stderr,
+        )
+        return False
+    print(f"Booting {avd_name}...")
+    log_file = None
+    try:
+        log_file = tempfile.TemporaryFile()
+        process = subprocess.Popen(
+            [emu, "-avd", avd_name],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            return_code = process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            print(f"Emulator {avd_name} started (pid {process.pid}).")
+            return True
+        log_file.seek(0)
+        detail = log_file.read().decode("utf-8", "replace").strip()
+        print(
+            f"Error: emulator failed to start AVD {avd_name!r} (exit {return_code})",
+            file=sys.stderr,
+        )
+        if detail:
+            for line in detail.splitlines()[-5:]:
+                print(f"       {line}", file=sys.stderr)
+        return False
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"Failed to boot {avd_name}: {e}", file=sys.stderr)
+        return False
+    finally:
+        if log_file is not None:
+            try:
+                log_file.close()
+            except Exception:
+                pass
 
 def shutdown_emulator(serial):
     """Shutdown an emulator instance."""
