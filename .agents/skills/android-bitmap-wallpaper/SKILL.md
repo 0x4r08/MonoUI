@@ -56,13 +56,16 @@ v1.2.0 Wallpaper Studio code.
 - In `onHeaderDecoded`, always call
   `decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)`,
   `decoder.setMutableRequired(true)`, and `decoder.setTargetSampleSize(sample)`
-  before decode. `ImageDecoder.decodeBitmap` returns an immutable software
-  bitmap by default; bulk `getPixels()`/`setPixels()` or pixel transforms throw
-  `IllegalStateException` unless the bitmap is mutable (or copied into an
-  explicitly allocated mutable `ARGB_8888` destination).
-- HARDWARE bitmaps crash on `getPixels()`, `setPixels()`, and pixel work, and
-  can change allocator defaults. Never permit the default allocator to choose
-  them.
+  before decode. `ImageDecoder.decodeBitmap` is immutable by default, and
+  `ALLOCATOR_DEFAULT` may allocate a `Config.HARDWARE` bitmap. Set
+  `ALLOCATOR_SOFTWARE` explicitly; decode remains immutable unless
+  `setMutableRequired(true)` is set (or you allocate a mutable `ARGB_8888`
+  destination). `getPixels()` can read an immutable software bitmap, but
+  `setPixels()` and pixel writes throw `IllegalStateException` unless the
+  software bitmap is mutable.
+- HARDWARE bitmaps reject `getPixels()`, `setPixels()`, and pixel access with
+  `IllegalStateException`, and can change allocator defaults. Never permit the
+  default allocator to choose them.
 - Compute `sample` from header bounds before decoding as a power of two
   (1, 2, 4, 8, 16, and so on): the smallest value keeping the capped long edge
   within the target cap. Use the exact algorithm in

@@ -249,7 +249,8 @@ Checklist:
   `setMutableRequired(true)`, and a power-of-two `setTargetSampleSize` computed
   from header bounds and cap (1, 2, 4, 8, 16, ... smallest keeping capped
   dimension within cap). No `BitmapFactory` full-resolution decode, no HARDWARE
-  or immutable bitmaps, no 108MP OOM path.
+  bitmaps, require a mutable software bitmap for `setPixels()`, and no 108MP
+  OOM path.
 - Bulk pixel work only: one `getPixels()` and one `setPixels()`; deterministic
   xorshift32 noise uses nonzero 32-bit seed, exact 13/17/5 shifts, `x & 0xFF`
   byte, opaque ARGB array, single `setPixels` call, identical seed equals

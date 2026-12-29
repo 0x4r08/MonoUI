@@ -2034,6 +2034,10 @@ def run_guardrail_regressions(report: Report) -> None:
 
             clean_src = Path(temp_dir) / "clean"
             clean_src.mkdir()
+            (clean_src / "Clean.java").write_text(
+                "class Clean { void ok() {} }\n",
+                encoding="utf-8",
+            )
             bad_manifest = Path(temp_dir) / "bad-manifest.xml"
             bad_manifest.write_text(
                 '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -2074,6 +2078,39 @@ def run_guardrail_regressions(report: Report) -> None:
                     "audit_shizuku_ipc forbidden manifest",
                     f"exit {proc.returncode}, output={proc.stdout.strip()[:200]!r}",
                 )
+
+            empty_src = Path(temp_dir) / "empty-src"
+            empty_src.mkdir()
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(audit_script),
+                    "--src",
+                    str(empty_src),
+                    "--manifest",
+                    str(live_manifest),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=script_env(),
+                check=False,
+            )
+            combined = proc.stdout + proc.stderr
+            if (
+                proc.returncode != 0
+                and "no .java files found" in combined
+                and "RESULT: FAIL" in proc.stdout
+            ):
+                report.ok(
+                    "audit_shizuku_ipc empty source fails closed",
+                    "zero Java files rejects nonzero",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc empty source fails closed",
+                    f"exit {proc.returncode}, output={combined.strip()[:200]!r}",
+                )
     except Exception as exc:
         report.fail("audit_shizuku_ipc negative fixtures", f"harness error: {exc}")
 
@@ -2082,6 +2119,10 @@ def run_guardrail_regressions(report: Report) -> None:
             base = Path(temp_dir)
             clean_src = base / "clean"
             clean_src.mkdir()
+            (clean_src / "Clean.java").write_text(
+                "class Clean { void ok() {} }\n",
+                encoding="utf-8",
+            )
             header = (
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
@@ -2165,6 +2206,44 @@ def run_guardrail_regressions(report: Report) -> None:
             else:
                 report.fail(
                     "audit_shizuku_ipc ignores tools namespace",
+                    f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
+                )
+
+            notmanifest = base / "not-manifest.xml"
+            notmanifest.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<notmanifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <application android:allowBackup="false" android:label="Bad" />\n'
+                "</notmanifest>\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(audit_script),
+                    "--src",
+                    str(clean_src),
+                    "--manifest",
+                    str(notmanifest),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=script_env(),
+                check=False,
+            )
+            if (
+                proc.returncode != 0
+                and "manifest root element must be <manifest>" in proc.stdout
+                and "RESULT: FAIL" in proc.stdout
+            ):
+                report.ok(
+                    "audit_shizuku_ipc rejects non-manifest root",
+                    "non-manifest XML root fails nonzero",
+                )
+            else:
+                report.fail(
+                    "audit_shizuku_ipc rejects non-manifest root",
                     f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
                 )
     except Exception as exc:

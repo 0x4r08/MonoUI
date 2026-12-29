@@ -84,6 +84,11 @@ if [[ ! -f "$MANIFEST" ]]; then
     exit 1
 fi
 
+java_file_count=0
+while IFS= read -r -d '' _java_probe; do
+    java_file_count=$((java_file_count + 1))
+done < <(find "$SRC_DIR" -type f -name '*.java' -print0)
+
 java_issues="${TMP_DIR}/java_issues.txt"
 set +e
 python3 - "$SRC_DIR" > "$java_issues" <<'PY'
@@ -154,6 +159,10 @@ if (( java_scan_rc != 0 )); then
     printf 'ERROR: Java audit scan failed (exit %s)\n' "$java_scan_rc" >&2
     java_violations=1
 fi
+if (( java_file_count == 0 )); then
+    printf 'ERROR: no .java files found under source directory: %s\n' "$SRC_DIR" >&2
+    java_violations=$((java_violations + 1))
+fi
 while IFS=$'\t' read -r java_path java_line java_message; do
     if [[ -n "${java_path:-}" ]]; then
         java_violations=$((java_violations + 1))
@@ -176,7 +185,7 @@ forbidden = {
     "android.permission.WRITE_EXTERNAL_STORAGE",
 }
 issues = []
-state = {"app_seen": False}
+state = {"app_seen": False, "root_tag": None, "root_line": 1}
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ANDROID_NAME = ANDROID_NS + " name"
 ANDROID_ALLOW_BACKUP = ANDROID_NS + " allowBackup"
@@ -192,6 +201,9 @@ def local_name(name):
 def start_element(name, attrs):
     tag = local_name(name)
     line = parser.CurrentLineNumber
+    if state["root_tag"] is None:
+        state["root_tag"] = tag
+        state["root_line"] = line
     if tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
         permission = attrs.get(ANDROID_NAME)
         if permission in forbidden:
@@ -211,6 +223,8 @@ except (OSError, xml.parsers.expat.ExpatError) as exc:
     print("manifest parse error: " + str(exc), file=sys.stderr)
     sys.exit(2)
 
+if state["root_tag"] != "manifest":
+    issues.append((state["root_line"], "manifest root element must be <manifest>"))
 if not state["app_seen"]:
     issues.append((0, "manifest has no application element"))
 

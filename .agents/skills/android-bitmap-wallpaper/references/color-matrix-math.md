@@ -199,9 +199,12 @@ only powers of two for predictable decoding: 1, 2, 4, 8, 16, 32, and so on.
 - Apply `setTargetSampleSize(sample)`,
   `setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)`, and
   `setMutableRequired(true)` in `onHeaderDecoded` before decode work allocates
-  pixels. `decodeBitmap` returns an immutable software bitmap without
-  mutability requested (or copy into a mutable `ARGB_8888` destination);
-  immutable bitmaps throw `IllegalStateException` on bulk `setPixels()`.
+  pixels. `decodeBitmap` returns an immutable bitmap by default, and
+  `ALLOCATOR_DEFAULT` may choose `Config.HARDWARE`; always set
+  `ALLOCATOR_SOFTWARE` and request mutability with `setMutableRequired(true)`
+  (or copy into an explicitly allocated mutable `ARGB_8888` destination).
+  `getPixels()` can read an immutable software bitmap, but `setPixels()` on an
+  immutable or HARDWARE bitmap throws `IllegalStateException`.
 - After decode, verify `max(bitmap.getWidth(), bitmap.getHeight())` is at most
   `C`, and that the bitmap is software-backed and mutable; fail closed
   otherwise.
