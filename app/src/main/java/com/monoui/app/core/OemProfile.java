@@ -5,6 +5,7 @@ import java.util.Locale;
 /**
  * Pure-Java OEM compatibility registry. Callers pass Build.MANUFACTURER,
  * Build.BRAND and Build.VERSION.SDK_INT explicitly; this class has no Android imports.
+ * v1.3.0 is zero-privilege and guides users through built-in settings only.
  */
 public final class OemProfile {
 
@@ -44,12 +45,11 @@ public final class OemProfile {
         "com.bbk.theme"
     };
 
-    private static final String XIAOMI_TIP =
-        "HyperOS/MIUI tip: Enable 'USB debugging (Security settings)' in Developer Options "
-            + "if Shizuku grant is blocked.";
-    private static final String OPLUS_TIP =
-        "OxygenOS/ColorOS tip: Enable 'Disable permission monitoring' in Developer Options "
-            + "if Shizuku grant is blocked.";
+    private static final String STANDARD_GRAYSCALE_GUIDANCE =
+        "Settings \u2192 Accessibility \u2192 Color correction (or Digital Wellbeing \u2192 Bedtime mode).";
+    private static final String HONEST_LIVE_NOTE =
+        "Some OEM Monet engines ignore pure grey/black/white seeds and fall back to a muted blue; "
+            + "color changes usually apply after turning the screen off and back on.";
 
     private OemProfile() {
     }
@@ -77,7 +77,7 @@ public final class OemProfile {
         if (value == null) {
             return OemFamily.GENERIC;
         }
-        String normalized = value.trim().toLowerCase(Locale.US);
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
         if (normalized.isEmpty()) {
             return OemFamily.GENERIC;
         }
@@ -137,60 +137,62 @@ public final class OemProfile {
     }
 
     /**
-     * Returns a concise, truthful inline note when an OEM or legacy API tier restricts
-     * non-root theming, or null when no note is needed.
+     * Returns a concise one-line path into Android's built-in full-screen Color correction
+     * settings for the detected OEM. MonoUI never runs an AccessibilityService.
      */
-    public static String getThemeCompatibilityNote(OemFamily family, int sdkInt) {
+    public static String getGrayscaleGuidance(OemFamily family, int sdkInt) {
         if (family == null) {
             family = OemFamily.GENERIC;
         }
         switch (family) {
             case SAMSUNG:
-                if (sdkInt >= 36) {
-                    return "Samsung One UI: Quick Settings follow Samsung Color Palette (Google and "
-                        + "Material You apps update immediately). On Android 16+/One UI 8.5+, an "
-                        + "active Dual Messenger profile can revert palette updates.";
-                }
-                return "Samsung One UI: Quick Settings follow Samsung Color Palette (Google and "
-                    + "Material You apps update immediately). Re-apply Color Palette in Settings if "
-                    + "the look reverts.";
+                return "Settings \u2192 Accessibility \u2192 Vision enhancements \u2192 Color correction.";
             case XIAOMI:
-                return "HyperOS/MIUI: Control Center uses its own skin while Material You apps "
-                    + "update cleanly. Hardware Grayscale converts the entire screen to B&W.";
+                return "Settings \u2192 Additional settings \u2192 Accessibility \u2192 Vision "
+                    + "\u2192 Color correction.";
             case OPLUS:
-                return "ColorOS/OxygenOS: Material You apps update immediately; Hardware Grayscale "
-                    + "gives full-screen B&W.";
+                return "Settings \u2192 Additional settings \u2192 Accessibility \u2192 Vision "
+                    + "\u2192 Color correction (ColorOS/OxygenOS wording may vary).";
             case VIVO:
-                return "OriginOS/Funtouch OS: Material You apps update immediately; Hardware "
-                    + "Grayscale gives full-screen B&W.";
+                return "Settings \u2192 Accessibility \u2192 Vision \u2192 Color correction "
+                    + "(OriginOS/Funtouch wording may vary).";
             case GOOGLE:
             case MOTOROLA:
             case NOTHING:
             case GENERIC:
             default:
-                if (sdkInt <= 32) {
-                    return "Android 12/12L uses the accent palette and Hardware Grayscale for "
-                        + "full-screen B&W.";
-                }
-                if (sdkInt == 33) {
-                    return "Android 13 uses low-chroma Spritz; Hardware Grayscale covers remaining "
-                        + "non-adaptive icons.";
-                }
-                return null;
+                return STANDARD_GRAYSCALE_GUIDANCE;
         }
     }
 
     /**
-     * Returns a one-line OEM developer-options tip for the Shizuku onboarding card,
-     * or null on devices without a known extra toggle.
+     * Honest note about OEM Monet engines and WallpaperColors seeds for the optional
+     * static-render MonoLiveWallpaperService.
      */
-    public static String getShizukuSetupTip(OemFamily family) {
-        if (family == OemFamily.XIAOMI) {
-            return XIAOMI_TIP;
+    public static String getLiveWallpaperColorNote(OemFamily family) {
+        if (family == null) {
+            return HONEST_LIVE_NOTE;
         }
-        if (family == OemFamily.OPLUS) {
-            return OPLUS_TIP;
+        switch (family) {
+            case SAMSUNG:
+                return "Samsung Color Palette may ignore pure grey/black/white seeds and fall back "
+                    + "to a muted blue; color changes usually apply after turning the screen off "
+                    + "and back on.";
+            case XIAOMI:
+                return "HyperOS/MIUI Monet may ignore pure grey/black/white seeds and fall back "
+                    + "to a muted blue; color changes usually apply after turning the screen off "
+                    + "and back on.";
+            case OPLUS:
+                return "ColorOS/OxygenOS Monet may ignore pure grey/black/white seeds and fall "
+                    + "back to a muted blue; color changes usually apply after turning the screen "
+                    + "off and back on.";
+            case GOOGLE:
+            case MOTOROLA:
+            case NOTHING:
+            case VIVO:
+            case GENERIC:
+            default:
+                return HONEST_LIVE_NOTE;
         }
-        return null;
     }
 }

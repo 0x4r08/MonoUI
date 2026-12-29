@@ -1,5 +1,8 @@
 package com.monoui.app.core;
 
+import java.util.Locale;
+import java.util.regex.Pattern;
+
 /**
  * Pure JVM color math shared by the live preview card and the core engines.
  */
@@ -14,6 +17,7 @@ public final class ColorMath {
     private static final double LUMINANCE_BLUE_WEIGHT = 0.114;
     private static final double SPRITZ_GRAY_WEIGHT = 0.75;
     private static final double SPRITZ_HUE_WEIGHT = 0.25;
+    private static final Pattern HEX_PATTERN = Pattern.compile("^[0-9A-F]{6}$");
 
     private ColorMath() {
     }
@@ -24,11 +28,41 @@ public final class ColorMath {
      * @throws IllegalArgumentException if the hex is not valid
      */
     public static int[] parseHexToRgb(String hex) {
-        String normalized = ThemeJsonMerger.normalizeHex(hex);
+        String normalized = normalizeHex(hex);
         int r = Integer.parseInt(normalized.substring(0, 2), 16);
         int g = Integer.parseInt(normalized.substring(2, 4), 16);
         int b = Integer.parseInt(normalized.substring(4, 6), 16);
         return new int[] {r, g, b};
+    }
+
+    /**
+     * Trims Unicode whitespace, strips one leading '#', uppercases, and validates
+     * strictly as six ASCII hex digits. Unlike String.trim(), control characters
+     * such as NUL are not silently stripped.
+     */
+    private static String normalizeHex(String rawHex) {
+        if (rawHex == null) {
+            throw new IllegalArgumentException("Hex color must not be null");
+        }
+        String trimmed = trimUnicodeWhitespace(rawHex);
+        String candidate = trimmed.startsWith("#") ? trimmed.substring(1) : trimmed;
+        String normalized = candidate.toUpperCase(Locale.US);
+        if (!HEX_PATTERN.matcher(normalized).matches()) {
+            throw new IllegalArgumentException("Invalid hex color: " + rawHex);
+        }
+        return normalized;
+    }
+
+    private static String trimUnicodeWhitespace(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && Character.isWhitespace(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && Character.isWhitespace(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
     }
 
     /**
@@ -51,7 +85,7 @@ public final class ColorMath {
     }
 
     /**
-     * Computes the opaque accent color used by the live Quick Settings preview for a hex color and style.
+     * Computes the opaque accent color used by the live preview for a hex color and style.
      * Null style is treated as {@link ThemeStyle#MONOCHROMATIC}.
      *
      * @throws IllegalArgumentException if the hex is not valid

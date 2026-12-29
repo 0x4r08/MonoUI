@@ -4,10 +4,11 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Locale;
 
@@ -19,6 +20,14 @@ public class OemProfileTest {
     public void utilityClassCannotBeInstantiated() throws Exception {
         Constructor<OemProfile> constructor = OemProfile.class.getDeclaredConstructor();
         assertTrue(Modifier.isPrivate(constructor.getModifiers()));
+    }
+
+    @Test
+    public void shizukuTipMethodIsGone() {
+        for (Method method : OemProfile.class.getDeclaredMethods()) {
+            assertFalse("Stale Shizuku helper must be removed: " + method.getName(),
+                method.getName().toLowerCase(Locale.ROOT).contains("shizuku"));
+        }
     }
 
     @Test
@@ -58,6 +67,8 @@ public class OemProfileTest {
             Locale.setDefault(Locale.forLanguageTag("tr-TR"));
             assertEquals(OemProfile.OemFamily.XIAOMI, OemProfile.detect("XIAOMI", "xiaomi"));
             assertEquals(OemProfile.OemFamily.GOOGLE, OemProfile.detect("google", "google"));
+            assertEquals(OemProfile.OemFamily.NOTHING, OemProfile.detect("nothing", "cmf"));
+            assertEquals(OemProfile.OemFamily.VIVO, OemProfile.detect("IQOO", "iqoo"));
         } finally {
             Locale.setDefault(original);
         }
@@ -98,6 +109,9 @@ public class OemProfileTest {
         assertArrayEquals(new String[] {
             "com.google.android.apps.wallpaper", "com.android.wallpaper"
         }, OemProfile.getStyleShortcutPackages(OemProfile.OemFamily.GENERIC));
+        assertArrayEquals(new String[] {
+            "com.google.android.apps.wallpaper", "com.android.wallpaper"
+        }, OemProfile.getStyleShortcutPackages(null));
     }
 
     @Test
@@ -109,53 +123,50 @@ public class OemProfileTest {
     }
 
     @Test
-    public void compatibilityNotesAreTruthfulAndOemSpecific() {
-        String samsung36 = OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.SAMSUNG, 36);
-        assertNotNull(samsung36);
-        assertTrue(samsung36.contains("Color Palette"));
-        assertTrue(samsung36.contains("Dual Messenger"));
-
-        String samsung34 = OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.SAMSUNG, 34);
-        assertNotNull(samsung34);
-        assertTrue(samsung34.contains("Color Palette"));
-
-        String xiaomi = OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.XIAOMI, 35);
-        assertNotNull(xiaomi);
-        assertTrue(xiaomi.toLowerCase(Locale.US).contains("hyperos") || xiaomi.contains("MIUI"));
-        assertTrue(xiaomi.contains("Hardware Grayscale"));
-
-        assertNotNull(OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.OPLUS, 35));
-        assertNotNull(OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.VIVO, 35));
-        assertNull(OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.GOOGLE, 36));
-        assertNull(OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.MOTOROLA, 36));
-        assertNull(OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.NOTHING, 36));
-        assertNull(OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.GENERIC, 36));
+    public void grayscaleGuidanceIsPresentAndSpecificForEveryFamilyAndTier() {
+        for (int sdk : new int[] {31, 33, 36, 37}) {
+            for (OemProfile.OemFamily family : OemProfile.OemFamily.values()) {
+                String guidance = OemProfile.getGrayscaleGuidance(family, sdk);
+                assertNotNull("Null guidance for " + family + " sdk=" + sdk, guidance);
+                assertFalse("Blank guidance for " + family + " sdk=" + sdk,
+                    guidance.trim().isEmpty());
+                assertTrue("Guidance should mention Color correction for " + family,
+                    guidance.toLowerCase(Locale.ROOT).contains("color correction"));
+            }
+            assertNotNull(OemProfile.getGrayscaleGuidance(null, sdk));
+            assertFalse(OemProfile.getGrayscaleGuidance(null, sdk).trim().isEmpty());
+        }
+        String samsung = OemProfile.getGrayscaleGuidance(OemProfile.OemFamily.SAMSUNG, 36);
+        assertTrue(samsung.contains("Vision enhancements"));
+        assertTrue(samsung.contains("Color correction"));
+        String xiaomi = OemProfile.getGrayscaleGuidance(OemProfile.OemFamily.XIAOMI, 36);
+        assertTrue(xiaomi.contains("Additional settings"));
+        assertTrue(xiaomi.contains("Vision"));
+        String pixel = OemProfile.getGrayscaleGuidance(OemProfile.OemFamily.GOOGLE, 36);
+        assertTrue(pixel.contains("Accessibility"));
+        assertTrue(pixel.contains("Color correction"));
+        String motorola = OemProfile.getGrayscaleGuidance(OemProfile.OemFamily.MOTOROLA, 36);
+        assertTrue(motorola.contains("Color correction"));
+        String generic = OemProfile.getGrayscaleGuidance(OemProfile.OemFamily.GENERIC, 31);
+        assertTrue(generic.contains("Color correction"));
     }
 
     @Test
-    public void legacyApiTiersGetConciseVersionNotes() {
-        String android13 = OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.GOOGLE, 33);
-        assertNotNull(android13);
-        assertTrue(android13.contains("Spritz"));
-        String android12 = OemProfile.getThemeCompatibilityNote(OemProfile.OemFamily.GENERIC, 31);
-        assertNotNull(android12);
-        assertTrue(android12.contains("Hardware Grayscale"));
+    public void liveWallpaperColorNoteIsHonestForEveryFamily() {
+        for (OemProfile.OemFamily family : OemProfile.OemFamily.values()) {
+            assertHonestLiveWallpaperNote(OemProfile.getLiveWallpaperColorNote(family));
+        }
+        assertHonestLiveWallpaperNote(OemProfile.getLiveWallpaperColorNote(null));
     }
 
-    @Test
-    public void shizukuTipsExistOnlyForOemsWithExtraDeveloperToggles() {
-        String xiaomi = OemProfile.getShizukuSetupTip(OemProfile.OemFamily.XIAOMI);
-        assertNotNull(xiaomi);
-        assertTrue(xiaomi.contains("USB debugging (Security settings)"));
-        String oplus = OemProfile.getShizukuSetupTip(OemProfile.OemFamily.OPLUS);
-        assertNotNull(oplus);
-        assertTrue(oplus.contains("Disable permission monitoring"));
-        assertNull(OemProfile.getShizukuSetupTip(OemProfile.OemFamily.GOOGLE));
-        assertNull(OemProfile.getShizukuSetupTip(OemProfile.OemFamily.MOTOROLA));
-        assertNull(OemProfile.getShizukuSetupTip(OemProfile.OemFamily.SAMSUNG));
-        assertNull(OemProfile.getShizukuSetupTip(OemProfile.OemFamily.NOTHING));
-        assertNull(OemProfile.getShizukuSetupTip(OemProfile.OemFamily.VIVO));
-        assertNull(OemProfile.getShizukuSetupTip(OemProfile.OemFamily.GENERIC));
-        assertNull(OemProfile.getShizukuSetupTip(null));
+    private static void assertHonestLiveWallpaperNote(String note) {
+        assertNotNull(note);
+        assertFalse(note.trim().isEmpty());
+        String lower = note.toLowerCase(Locale.ROOT);
+        assertTrue("Must mention muted blue fallback: " + note, lower.contains("muted blue"));
+        assertTrue("Must mention grey/black/white seeds: " + note,
+            lower.contains("grey") || lower.contains("gray") || lower.contains("neutral"));
+        assertTrue("Must mention screen off/on application timing: " + note,
+            lower.contains("screen off"));
     }
 }

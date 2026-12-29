@@ -27,6 +27,53 @@ public final class WallpaperMath {
         LOCK
     }
 
+    /**
+     * WallpaperColors seed palette for MonoLiveWallpaperService. Values match
+     * Android's WallpaperColors color hint contract for light/dark surfaces.
+     */
+    public enum LiveColorSeed {
+        PURE_DARK("Pure Neutral", 0xFF000000, 0xFF1A1A1A, 0xFF404040, true),
+        SOFT_SLATE("Cool Slate", 0xFF3E4A59, 0xFF20262E, 0xFF6B7C93, true),
+        WARM_ASH("Warm Ash", 0xFF4F4A45, 0xFF24211E, 0xFF8C8279, true),
+        MONO_LIGHT("Silver Light", 0xFFE5E5E5, 0xFFBDBDBD, 0xFF757575, false);
+
+        public final String label;
+        public final int primaryArgb;
+        public final int secondaryArgb;
+        public final int tertiaryArgb;
+        public final boolean darkBackground;
+
+        LiveColorSeed(String label, int primaryArgb, int secondaryArgb, int tertiaryArgb,
+                boolean darkBackground) {
+            this.label = label;
+            this.primaryArgb = primaryArgb;
+            this.secondaryArgb = secondaryArgb;
+            this.tertiaryArgb = tertiaryArgb;
+            this.darkBackground = darkBackground;
+        }
+
+        /** Null-safe, case-insensitive lookup with PURE_DARK as the safe default. */
+        public static LiveColorSeed fromName(String name) {
+            if (name == null) {
+                return PURE_DARK;
+            }
+            String normalized = name.trim();
+            for (LiveColorSeed seed : values()) {
+                if (seed.name().equalsIgnoreCase(normalized)) {
+                    return seed;
+                }
+            }
+            return PURE_DARK;
+        }
+    }
+
+    /** WallpaperColors.HINT_SUPPORTS_DARK_TEXT. */
+    public static final int HINT_SUPPORTS_DARK_TEXT = 1;
+    /** WallpaperColors.HINT_SUPPORTS_DARK_THEME. */
+    public static final int HINT_SUPPORTS_DARK_THEME = 2;
+    private static final int MAX_SCRIM_PERCENT = 85;
+    private static final int ARGB_ALPHA_MAX = 255;
+
     private static final float[] TRUE_GRAYSCALE = {
         0.299f, 0.587f, 0.114f, 0f, 0f,
         0.299f, 0.587f, 0.114f, 0f, 0f,
@@ -228,6 +275,23 @@ public final class WallpaperMath {
             pixels[i] = 0xFF000000 | (lum << 16) | (lum << 8) | lum;
         }
         return pixels;
+    }
+
+    /**
+     * Returns the WallpaperColors hint bitmask for the seed background:
+     * light backgrounds request dark text (1), dark backgrounds request dark theme (2).
+     */
+    public static int computeLiveWallpaperHints(boolean darkBackground) {
+        return darkBackground ? HINT_SUPPORTS_DARK_THEME : HINT_SUPPORTS_DARK_TEXT;
+    }
+
+    /**
+     * Clamps the home scrim percentage to [0, 85] and converts it to an ARGB black
+     * alpha byte in [0, 217].
+     */
+    public static int clampScrimAlpha(int percent) {
+        int clamped = Math.max(0, Math.min(MAX_SCRIM_PERCENT, percent));
+        return Math.round(clamped * (float) ARGB_ALPHA_MAX / 100f);
     }
 
     private static int clampChannel(int value) {

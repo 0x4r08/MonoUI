@@ -19,7 +19,12 @@ import android.os.Looper;
 import android.util.Size;
 import android.view.WindowManager;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -39,6 +44,13 @@ public final class WallpaperEngine {
     public interface PreviewCallback {
         void onPreview(Bitmap bitmap);
     }
+
+    public interface Callback<T> {
+        void onComplete(T value);
+    }
+
+    public static final String LIVE_WALLPAPER_FILE_NAME = "live_bw_wallpaper.png";
+    private static final String LIVE_WALLPAPER_TEMP_NAME = "live_bw_wallpaper.png.tmp";
 
     private static final int PREVIEW_WIDTH = 480;
     private static final int PREVIEW_HEIGHT = 300;
@@ -126,7 +138,7 @@ public final class WallpaperEngine {
                 String message = "Could not apply wallpaper";
                 Bitmap output = null;
                 try {
-                    output = buildProceduralBitmap(safeStyle, bounds[0], bounds[1]);
+                    output = renderProceduralBitmap(safeStyle, bounds[0], bounds[1]);
                     applyBitmap(output, safeTarget);
                     success = true;
                     message = "Procedural B&W wallpaper applied";
@@ -156,7 +168,7 @@ public final class WallpaperEngine {
             exec.execute(() -> {
                 Bitmap preview = null;
                 try {
-                    preview = buildProceduralBitmap(safeStyle, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+                    preview = renderProceduralBitmap(safeStyle, PREVIEW_WIDTH, PREVIEW_HEIGHT);
                 } catch (Throwable ignored) {
                     preview = null;
                 }
@@ -199,6 +211,175 @@ public final class WallpaperEngine {
         } catch (RejectedExecutionException ignored) {
             // Engine shut down; no preview is delivered.
         }
+    }
+
+    /** Returns the app-private PNG file used by MonoLiveWallpaperService for photo walls. */
+    public static File liveWallpaperFile(Context context) {
+        Context application = context.getApplicationContext();
+        Context safe = application != null ? application : context;
+        return new File(safe.getFilesDir(), LIVE_WALLPAPER_FILE_NAME);
+    }
+
+    /**
+     * Decodes the app-private live wallpaper PNG with software/mutable ImageDecoder
+     * and power-of-two downsampling. Caller owns (and must recycle) the bitmap.
+     */
+    public static Bitmap decodeLiveWallpaperFile(File file, int targetW, int targetH)
+            throws IOException {
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        ImageDecoder.Source source = ImageDecoder.createSource(file);
+        Bitmap decoded = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+            int sample = 1;
+            Size size = info.getSize();
+            if (size != null && size.getWidth() > 0 && size.getHeight() > 0) {
+                sample = WallpaperMath.computeDownsampleFactor(
+                    size.getWidth(), size.getHeight(),
+                    Math.max(1, targetW), Math.max(1, targetH));
+            }
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            decoder.setMutableRequired(true);
+            decoder.setTargetSampleSize(sample);
+        });
+        if (decoded == null) {
+            throw new IOException("ImageDecoder returned no live wallpaper bitmap");
+        }
+        boolean software = decoded.getConfig() != null
+            && decoded.getConfig() != Bitmap.Config.HARDWARE;
+        long decodedLongEdge = Math.max(decoded.getWidth(), decoded.getHeight());
+        int allowedLongEdge = Math.max(
+            MAX_DECODE_LONG_EDGE, Math.max(Math.max(1, targetW), Math.max(1, targetH)));
+        if (!decoded.isMutable() || !software || decodedLongEdge > allowedLongEdge) {
+            decoded.recycle();
+            throw new IOException("Live wallpaper bitmap failed software/memory checks");
+        }
+        return decoded;
+    }
+
+    /**
+     * Writes the center-cropped, filtered B&W photo atomically to app-private
+     * storage (temp file then rename) so MonoLiveWallpaperService never reads a
+     * half-written PNG, then notifies preference listeners to redraw.
+     */
+    public void saveLiveWallpaperPhotoAsync(Context context, Uri uri,
+            WallpaperMath.BwFilterPreset preset, int targetW, int targetH,
+            Callback<Boolean> callback) {
+        Context safeContext = context != null ? context.getApplicationContext() : appContext;
+        if (safeContext == null) {
+            safeContext = context != null ? context : appContext;
+        }
+        if (safeContext == null || uri == null) {
+            postCallback(callback, false);
+            return;
+        }
+        final Context ctx = safeContext;
+        final WallpaperMath.BwFilterPreset safePreset =
+            preset != null ? preset : WallpaperMath.BwFilterPreset.TRUE_GRAYSCALE;
+        final int[] bounds = (targetW > 0 && targetH > 0)
+            ? new int[] {targetW, targetH} : resolveTargetBounds();
+        final int outputW = bounds[0];
+        final int outputH = bounds[1];
+        ExecutorService exec = ensureExecutor();
+        if (exec == null) {
+            postCallback(callback, false);
+            return;
+        }
+        try {
+            exec.execute(() -> {
+                boolean success = false;
+                Bitmap source = null;
+                Bitmap output = null;
+                File temp = null;
+                try {
+                    source = decodeSoftwareBitmap(uri, outputW, outputH, MAX_DECODE_LONG_EDGE);
+                    output = renderFilteredWallpaper(source, safePreset, outputW, outputH);
+                    File dir = ctx.getFilesDir();
+                    if (dir == null || (!dir.exists() && !dir.mkdirs() && !dir.isDirectory())) {
+                        throw new IOException("Could not access app files directory");
+                    }
+                    temp = new File(dir, LIVE_WALLPAPER_TEMP_NAME);
+                    File target = new File(dir, LIVE_WALLPAPER_FILE_NAME);
+                    try (FileOutputStream out = new FileOutputStream(temp)) {
+                        if (!output.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            throw new IOException("PNG compression failed");
+                        }
+                        out.flush();
+                        try {
+                            out.getFD().sync();
+                        } catch (IOException ignored) {
+                            // Best-effort durability; atomic rename follows.
+                        }
+                    }
+                    try {
+                        Files.move(temp.toPath(), target.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException e) {
+                        Files.move(temp.toPath(), target.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    temp = null;
+                    MonoPreferences preferences = new MonoPreferences(ctx);
+                    preferences.setWallpaperMode(MonoPreferences.WallpaperMode.PHOTO);
+                    preferences.setLiveWallpaperUsesPhoto(true);
+                    preferences.notifyLiveWallpaperChanged();
+                    success = true;
+                } catch (Throwable ignored) {
+                    success = false;
+                } finally {
+                    if (temp != null && temp.exists()) {
+                        temp.delete();
+                    }
+                    if (source != null) {
+                        source.recycle();
+                    }
+                    if (output != null) {
+                        output.recycle();
+                    }
+                }
+                postCallback(callback, success);
+            });
+        } catch (RejectedExecutionException e) {
+            postCallback(callback, false);
+        }
+    }
+
+    /** Deletes the app-private live photo and switches live mode back to procedural. */
+    public void clearLiveWallpaperPhoto(Context context) {
+        Context safeContext = context != null ? context.getApplicationContext() : appContext;
+        if (safeContext == null) {
+            safeContext = context != null ? context : appContext;
+        }
+        if (safeContext == null) {
+            return;
+        }
+        File dir = safeContext.getFilesDir();
+        if (dir != null) {
+            File target = new File(dir, LIVE_WALLPAPER_FILE_NAME);
+            File temp = new File(dir, LIVE_WALLPAPER_TEMP_NAME);
+            if (target.exists()) {
+                target.delete();
+            }
+            if (temp.exists()) {
+                temp.delete();
+            }
+        }
+        MonoPreferences preferences = new MonoPreferences(safeContext);
+        preferences.setWallpaperMode(MonoPreferences.WallpaperMode.PROCEDURAL);
+        preferences.setLiveWallpaperUsesPhoto(false);
+        preferences.notifyLiveWallpaperChanged();
+    }
+
+    /** Current target wallpaper/pixel bounds for callers preparing a live photo. */
+    public int[] computeCurrentTargetBounds() {
+        return resolveTargetBounds();
+    }
+
+    private <T> void postCallback(Callback<T> callback, T value) {
+        if (callback == null) {
+            return;
+        }
+        mainHandler.post(() -> callback.onComplete(value));
     }
 
     /**
@@ -348,11 +529,18 @@ public final class WallpaperEngine {
         manager.setBitmap(bitmap, null, true, flags);
     }
 
-    private Bitmap buildProceduralBitmap(WallpaperMath.ProceduralStyle style, int width, int height) {
+    /**
+     * Renders one of the four zero-asset procedural styles. Static helper shared
+     * by the static wallpaper path and MonoLiveWallpaperService; caller owns bitmap.
+     */
+    public static Bitmap renderProceduralBitmap(WallpaperMath.ProceduralStyle style,
+            int width, int height) {
+        WallpaperMath.ProceduralStyle safeStyle =
+            style != null ? style : WallpaperMath.ProceduralStyle.PURE_AMOLED;
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         try {
             Canvas canvas = new Canvas(bitmap);
-            switch (style) {
+            switch (safeStyle) {
                 case MINIMAL_GRID:
                     drawMinimalGrid(canvas, width, height, bitmap);
                     break;

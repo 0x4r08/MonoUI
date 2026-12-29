@@ -408,4 +408,68 @@ public class WallpaperMathTest {
             }
         }
     }
+
+    // ------------------------------------------------------------------
+    // Live wallpaper color seeds and scrim math
+    // ------------------------------------------------------------------
+
+    @Test
+    public void liveColorSeedsMatchDocumentedPaletteExactly() {
+        assertEquals(4, WallpaperMath.LiveColorSeed.values().length);
+        assertLiveSeed(WallpaperMath.LiveColorSeed.PURE_DARK,
+            "Pure Neutral", 0xFF000000, 0xFF1A1A1A, 0xFF404040, true);
+        assertLiveSeed(WallpaperMath.LiveColorSeed.SOFT_SLATE,
+            "Cool Slate", 0xFF3E4A59, 0xFF20262E, 0xFF6B7C93, true);
+        assertLiveSeed(WallpaperMath.LiveColorSeed.WARM_ASH,
+            "Warm Ash", 0xFF4F4A45, 0xFF24211E, 0xFF8C8279, true);
+        assertLiveSeed(WallpaperMath.LiveColorSeed.MONO_LIGHT,
+            "Silver Light", 0xFFE5E5E5, 0xFFBDBDBD, 0xFF757575, false);
+    }
+
+    private static void assertLiveSeed(WallpaperMath.LiveColorSeed seed, String label,
+            int primary, int secondary, int tertiary, boolean darkBackground) {
+        assertEquals(label, seed.label);
+        assertEquals(primary, seed.primaryArgb);
+        assertEquals(secondary, seed.secondaryArgb);
+        assertEquals(tertiary, seed.tertiaryArgb);
+        assertEquals(darkBackground, seed.darkBackground);
+    }
+
+    @Test
+    public void liveWallpaperColorHintsMatchWallpaperColorsBitmask() {
+        assertEquals(1, WallpaperMath.HINT_SUPPORTS_DARK_TEXT);
+        assertEquals(2, WallpaperMath.HINT_SUPPORTS_DARK_THEME);
+        assertEquals(WallpaperMath.HINT_SUPPORTS_DARK_THEME,
+            WallpaperMath.computeLiveWallpaperHints(true));
+        assertEquals(2, WallpaperMath.computeLiveWallpaperHints(true));
+        assertEquals(WallpaperMath.HINT_SUPPORTS_DARK_TEXT,
+            WallpaperMath.computeLiveWallpaperHints(false));
+        assertEquals(1, WallpaperMath.computeLiveWallpaperHints(false));
+        for (WallpaperMath.LiveColorSeed seed : WallpaperMath.LiveColorSeed.values()) {
+            int expected = seed.darkBackground
+                ? WallpaperMath.HINT_SUPPORTS_DARK_THEME
+                : WallpaperMath.HINT_SUPPORTS_DARK_TEXT;
+            assertEquals("seed " + seed, expected,
+                WallpaperMath.computeLiveWallpaperHints(seed.darkBackground));
+        }
+    }
+
+    @Test
+    public void clampScrimAlphaClampsBoundsAndRoundsToArgbAlpha() {
+        assertEquals(0, WallpaperMath.clampScrimAlpha(-10));
+        assertEquals(0, WallpaperMath.clampScrimAlpha(0));
+        assertEquals(128, WallpaperMath.clampScrimAlpha(50));
+        assertEquals(217, WallpaperMath.clampScrimAlpha(85));
+        assertEquals(217, WallpaperMath.clampScrimAlpha(150));
+        assertEquals(0, WallpaperMath.clampScrimAlpha(Integer.MIN_VALUE));
+        assertEquals(217, WallpaperMath.clampScrimAlpha(Integer.MAX_VALUE));
+
+        int previous = -1;
+        for (int percent = -20; percent <= 150; percent++) {
+            int alpha = WallpaperMath.clampScrimAlpha(percent);
+            assertTrue("alpha in range " + alpha, alpha >= 0 && alpha <= 217);
+            assertTrue("monotonic at " + percent, alpha >= previous);
+            previous = alpha;
+        }
+    }
 }
