@@ -17,6 +17,9 @@
         <intent>
             <action android:name="android.intent.action.SET_WALLPAPER" />
         </intent>
+        <intent>
+            <action android:name="android.provider.action.PICK_IMAGES" />
+        </intent>
         <package android:name="com.google.android.apps.wallpaper" />
         <package android:name="com.android.wallpaper" />
         <package android:name="com.motorola.personalize" />

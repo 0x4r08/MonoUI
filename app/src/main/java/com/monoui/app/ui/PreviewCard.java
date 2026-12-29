@@ -1,8 +1,11 @@
 package com.monoui.app.ui;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -12,10 +15,11 @@ import android.widget.TextView;
 
 import com.monoui.app.core.ColorMath;
 import com.monoui.app.core.ThemeStyle;
+import com.monoui.app.core.WallpaperMath;
 
 /**
- * Live Motorola-style Quick Settings mockup: two squircle tiles, a volume slider
- * and a switch whose tints follow the preview accent in real time.
+ * Live Quick Settings mockup: two squircle tiles, volume slider, switch and four
+ * monochrome mock app icons rendered over the selected B&W wallpaper backdrop.
  */
 public final class PreviewCard extends LinearLayout {
 
@@ -30,18 +34,37 @@ public final class PreviewCard extends LinearLayout {
     private static final float LABEL_GAP_DP = 8f;
     private static final float SECTION_GAP_DP = 16f;
     private static final float SLIDER_HEIGHT_DP = 48f;
+    private static final float APP_ICON_SIZE_DP = 48f;
+    private static final float APP_ICON_GAP_DP = 12f;
+    private static final float APP_ICON_RADIUS_DP = 14f;
+    private static final float BORDER_STROKE_DP = 1f;
+    private static final float CARD_RADIUS_DP = 16f;
+    private static final int SCRIM_COLOR = 0x66000000;
 
     private final LinearLayout activeTile;
     private final ContrastIconView activeIcon;
     private final TextView activeLabel;
     private final SeekBar seekBar;
     private final Switch previewSwitch;
+    private final GradientDrawable borderDrawable;
+    private final Paint backdropPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Rect srcRect = new Rect();
+    private final Rect dstRect = new Rect();
     private int currentAccent;
+    private Bitmap backdropBitmap;
+    private int cachedBitmapW;
+    private int cachedBitmapH;
+    private int cachedViewW;
+    private int cachedViewH;
 
     public PreviewCard(Context context) {
         super(context);
         setOrientation(VERTICAL);
+        setWillNotDraw(false);
         setBackground(UiFactory.surfaceCard(context));
+        setClipToOutline(true);
+        borderDrawable = UiFactory.roundedStroke(
+            context, 0x00000000, UiFactory.COLOR_BORDER, BORDER_STROKE_DP, CARD_RADIUS_DP);
         setPadding(
             UiFactory.dp(context, CARD_PADDING_DP),
             UiFactory.dp(context, CARD_PADDING_DP),
@@ -168,7 +191,98 @@ public final class PreviewCard extends LinearLayout {
         switchRow.addView(previewSwitch);
         addView(switchRow);
 
+        // Bottom row of four monochrome squircle mock app icons.
+        LinearLayout appRow = new LinearLayout(context);
+        appRow.setOrientation(HORIZONTAL);
+        appRow.setGravity(Gravity.CENTER);
+        appRow.setBaselineAligned(false);
+        LayoutParams appRowParams = new LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        appRowParams.topMargin = UiFactory.dp(context, SECTION_GAP_DP);
+        appRow.setLayoutParams(appRowParams);
+        String[] glyphs = {"M", "C", "P", "S"};
+        int[] backgrounds = {0xFFE8E8E8, 0xFF2A2A2A, 0xFFBDBDBD, 0xFF444444};
+        int[] foregrounds = {0xFF111111, 0xFFEDEDED, 0xFF111111, 0xFFF5F5F5};
+        for (int i = 0; i < glyphs.length; i++) {
+            TextView icon = UiFactory.text(context, glyphs[i], foregrounds[i], 16f, true);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(UiFactory.roundedFill(
+                context, backgrounds[i], APP_ICON_RADIUS_DP));
+            icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LayoutParams iconParams = new LayoutParams(
+                UiFactory.dp(context, APP_ICON_SIZE_DP),
+                UiFactory.dp(context, APP_ICON_SIZE_DP));
+            if (i < glyphs.length - 1) {
+                iconParams.setMarginEnd(UiFactory.dp(context, APP_ICON_GAP_DP));
+            }
+            icon.setLayoutParams(iconParams);
+            appRow.addView(icon);
+        }
+        addView(appRow);
+
         applyAccent(currentAccent);
+    }
+
+    /**
+     * Sets the wallpaper backdrop bitmap drawn behind all preview controls. The caller
+     * owns and recycles the bitmap; clear it from this view before recycling.
+     */
+    public void setBackdropBitmap(Bitmap bitmap) {
+        backdropBitmap = bitmap;
+        cachedBitmapW = 0;
+        cachedBitmapH = 0;
+        cachedViewW = 0;
+        cachedViewH = 0;
+        invalidate();
+    }
+
+    /**
+     * Detaches the backdrop reference so the owner can recycle it safely.
+     */
+    public void clearBackdrop() {
+        setBackdropBitmap(null);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        Bitmap bitmap = backdropBitmap;
+        int width = getWidth();
+        int height = getHeight();
+        if (bitmap == null || bitmap.isRecycled() || width <= 0 || height <= 0) {
+            return;
+        }
+        updateCropRect(bitmap, width, height);
+        canvas.drawBitmap(bitmap, srcRect, dstRect, backdropPaint);
+        canvas.drawColor(SCRIM_COLOR);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        int width = getWidth();
+        int height = getHeight();
+        if (width > 0 && height > 0) {
+            borderDrawable.setBounds(0, 0, width, height);
+            borderDrawable.draw(canvas);
+        }
+    }
+
+    private void updateCropRect(Bitmap bitmap, int width, int height) {
+        if (cachedBitmapW == bitmap.getWidth()
+                && cachedBitmapH == bitmap.getHeight()
+                && cachedViewW == width
+                && cachedViewH == height) {
+            return;
+        }
+        int[] crop = WallpaperMath.computeCenterCropRect(
+            bitmap.getWidth(), bitmap.getHeight(), width, height);
+        srcRect.set(crop[0], crop[1], crop[2], crop[3]);
+        dstRect.set(0, 0, width, height);
+        cachedBitmapW = bitmap.getWidth();
+        cachedBitmapH = bitmap.getHeight();
+        cachedViewW = width;
+        cachedViewH = height;
     }
 
     /**
@@ -244,4 +358,5 @@ public final class PreviewCard extends LinearLayout {
                 fillPaint);
         }
     }
+
 }

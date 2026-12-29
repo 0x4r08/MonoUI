@@ -31,6 +31,8 @@ public final class UiFactory {
     public static final int COLOR_THUMB_UNCHECKED = 0xFF8A8A8A;
     public static final int COLOR_PROGRESS_BG = 0xFF333333;
 
+    public static final float MAX_CONTENT_WIDTH_DP = 600f;
+
     private static final float TOUCH_TARGET_DP = 48f;
     private static final float CARD_RADIUS_DP = 16f;
     private static final float CARD_STROKE_DP = 1f;
@@ -38,6 +40,16 @@ public final class UiFactory {
     private static final int RIPPLE_COLOR = 0x33000000;
 
     private UiFactory() {
+    }
+
+    /**
+     * Caps a scrollable content column at 600dp on tablets/foldables and centers it.
+     */
+    public static int cappedContentWidth(Context context, int availableWidthPx) {
+        if (availableWidthPx <= 0) {
+            return 0;
+        }
+        return Math.min(availableWidthPx, dp(context, MAX_CONTENT_WIDTH_DP));
     }
 
     public static int dp(Context context, float value) {
@@ -148,6 +160,18 @@ public final class UiFactory {
                 context, COLOR_SURFACE, COLOR_BORDER, CARD_STROKE_DP, BUTTON_RADIUS_DP));
             chip.setTextColor(COLOR_TEXT_SECONDARY);
         }
+    }
+
+    /**
+     * Compact subtle inline info pill used for OEM/API tier compatibility hints.
+     */
+    public static TextView infoPill(Context context, String text) {
+        TextView pill = text(context, text, COLOR_TEXT_SECONDARY, 12f, false);
+        pill.setLineSpacing(0f, 1.2f);
+        pill.setPadding(
+            dp(context, 12f), dp(context, 10f), dp(context, 12f), dp(context, 10f));
+        pill.setBackground(roundedStroke(context, COLOR_BG, COLOR_BORDER, CARD_STROKE_DP, 10f));
+        return pill;
     }
 
     public static void tintSwitch(Switch switchView, int accent) {

@@ -66,6 +66,13 @@ public final class OemProfile {
         return detectToken(brand);
     }
 
+    /**
+     * API-parameterized overload kept for callers that already hold Build.VERSION.SDK_INT.
+     */
+    public static OemFamily detect(String manufacturer, String brand, int sdkInt) {
+        return detect(manufacturer, brand);
+    }
+
     private static OemFamily detectToken(String value) {
         if (value == null) {
             return OemFamily.GENERIC;

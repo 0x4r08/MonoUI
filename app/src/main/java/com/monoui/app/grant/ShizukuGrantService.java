@@ -24,6 +24,7 @@ public class ShizukuGrantService extends IPrivilegeService.Stub {
     private static final long TIMEOUT_MS = 5000L;
     private static final int MAX_CAPTURE_CHARS = 4096;
     private static final long CLEANUP_JOIN_MS = 250L;
+    private static final int READER_BUFFER_CHARS = 512;
 
     /** Required no-arg constructor for older Shizuku versions. */
     public ShizukuGrantService() {
@@ -83,7 +84,6 @@ public class ShizukuGrantService extends IPrivilegeService.Stub {
             if (!finished) {
                 timedOut = true;
                 process.destroyForcibly();
-                process.waitFor(CLEANUP_JOIN_MS, TimeUnit.MILLISECONDS);
             } else {
                 exitCode = process.exitValue();
             }
@@ -103,10 +103,15 @@ public class ShizukuGrantService extends IPrivilegeService.Stub {
                 closeQuietly(process.getErrorStream());
             }
             if (readerThread != null) {
-                try {
-                    readerThread.join(CLEANUP_JOIN_MS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+                long remainingCleanupMs = Math.max(0L,
+                    TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+                long joinMs = Math.min(CLEANUP_JOIN_MS, remainingCleanupMs);
+                if (joinMs > 0L) {
+                    try {
+                        readerThread.join(joinMs);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
             }
         }
@@ -120,7 +125,7 @@ public class ShizukuGrantService extends IPrivilegeService.Stub {
     private static void captureBounded(Process process, StringBuilder sink) {
         try (InputStream input = process.getInputStream();
                 Reader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-            char[] buffer = new char[512];
+            char[] buffer = new char[READER_BUFFER_CHARS];
             int read;
             while ((read = reader.read(buffer)) != -1) {
                 synchronized (sink) {

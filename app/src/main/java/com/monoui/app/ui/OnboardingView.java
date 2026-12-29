@@ -4,6 +4,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
@@ -12,6 +13,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.monoui.app.core.OemProfile;
 
 /**
  * On-device permission onboarding. The primary flow grants WRITE_SECURE_SETTINGS
@@ -59,6 +62,7 @@ public final class OnboardingView extends ScrollView {
     private final Button shizukuSetupButton;
     private final LinearLayout adbPanel;
     private final Button advancedToggle;
+    private final LinearLayout contentColumn;
 
     public OnboardingView(Context context) {
         this(context, null);
@@ -70,15 +74,22 @@ public final class OnboardingView extends ScrollView {
         setFillViewport(true);
         setClipToPadding(false);
 
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(
+        LinearLayout host = new LinearLayout(context);
+        host.setOrientation(LinearLayout.VERTICAL);
+        host.setGravity(Gravity.CENTER_HORIZONTAL);
+        addView(host, new FrameLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        contentColumn = new LinearLayout(context);
+        contentColumn.setOrientation(LinearLayout.VERTICAL);
+        contentColumn.setPadding(
             UiFactory.dp(context, PAGE_PADDING_DP),
             UiFactory.dp(context, PAGE_TOP_DP),
             UiFactory.dp(context, PAGE_PADDING_DP),
             UiFactory.dp(context, PAGE_BOTTOM_DP));
-        addView(content, new FrameLayout.LayoutParams(
+        host.addView(contentColumn, new LinearLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout content = contentColumn;
 
         TextView title = UiFactory.text(context, "MonoUI", UiFactory.COLOR_TEXT, 32f, true);
         title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
@@ -139,6 +150,17 @@ public final class OnboardingView extends ScrollView {
         hintParams.topMargin = UiFactory.dp(context, GAP_SMALL_DP);
         shizukuHint.setLayoutParams(hintParams);
         stepOneCard.addView(shizukuHint);
+
+        OemProfile.OemFamily oemFamily = OemProfile.detect(Build.MANUFACTURER, Build.BRAND);
+        String oemTip = OemProfile.getShizukuSetupTip(oemFamily);
+        if (oemTip != null) {
+            TextView tipView = UiFactory.infoPill(context, oemTip);
+            LayoutParams tipParams = new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            tipParams.topMargin = UiFactory.dp(context, GAP_SMALL_DP);
+            tipView.setLayoutParams(tipParams);
+            stepOneCard.addView(tipView);
+        }
 
         shizukuSetupButton = UiFactory.secondaryButton(context, BUTTON_INSTALL);
         LayoutParams setupParams = new LayoutParams(
@@ -269,6 +291,21 @@ public final class OnboardingView extends ScrollView {
         content.addView(footnote);
 
         advancedToggle.setOnClickListener(view -> toggleAdvancedPanel());
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w <= 0 || contentColumn == null) {
+            return;
+        }
+        int targetWidth = Math.min(w, UiFactory.dp(getContext(), UiFactory.MAX_CONTENT_WIDTH_DP));
+        LinearLayout.LayoutParams params =
+            (LinearLayout.LayoutParams) contentColumn.getLayoutParams();
+        if (params != null && params.width != targetWidth) {
+            params.width = targetWidth;
+            contentColumn.setLayoutParams(params);
+        }
     }
 
     /**
