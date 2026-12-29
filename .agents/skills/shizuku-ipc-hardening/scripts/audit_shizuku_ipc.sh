@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
+
+SRC_DIR="${ROOT_DIR}/app/src/main/java"
+MANIFEST="${ROOT_DIR}/app/src/main/AndroidManifest.xml"
+JAVA_PATTERN='Runtime\.getRuntime\(\)\.exec\(|"sh"[[:space:]]*,[[:space:]]*"-c"|/system/bin/sh|new[[:space:]]+ProcessBuilder[[:space:]]*\([[:space:]]*"sh"'
+
+usage() {
+    cat <<'USAGE'
+Usage: audit_shizuku_ipc.sh [--src DIR] [--manifest PATH]
+
+Scans production Java for forbidden shell-execution patterns and checks the
+AndroidManifest for forbidden permissions and allowBackup="false".
+Exit 0 only when no violations are found.
+USAGE
+}
+
+while (( $# > 0 )); do
+    case "$1" in
+        --src)
+            if (( $# < 2 )); then
+                printf 'ERROR: --src requires a directory path\n' >&2
+                printf 'RESULT: FAIL\n'
+                exit 2
+            fi
+            SRC_DIR="$2"
+            shift 2
+            ;;
+        --src=*)
+            SRC_DIR="${1#--src=}"
+            shift
+            ;;
+        --manifest)
+            if (( $# < 2 )); then
+                printf 'ERROR: --manifest requires a file path\n' >&2
+                printf 'RESULT: FAIL\n'
+                exit 2
+            fi
+            MANIFEST="$2"
+            shift 2
+            ;;
+        --manifest=*)
+            MANIFEST="${1#--manifest=}"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'ERROR: unknown option: %s\n' "$1" >&2
+            usage >&2
+            printf 'RESULT: FAIL\n'
+            exit 2
+            ;;
+    esac
+done
+
+case "$SRC_DIR" in
+    /*) ;;
+    *) SRC_DIR="${PWD}/${SRC_DIR}" ;;
+esac
+case "$MANIFEST" in
+    /*) ;;
+    *) MANIFEST="${PWD}/${MANIFEST}" ;;
+esac
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/monoui-ipc-audit.XXXXXX")"
+cleanup() {
+    rm -rf -- "$TMP_DIR"
+}
+trap cleanup EXIT
+
+if [[ ! -d "$SRC_DIR" ]]; then
+    printf 'ERROR: source directory not found: %s\n' "$SRC_DIR" >&2
+    printf 'RESULT: FAIL\n'
+    exit 1
+fi
+if [[ ! -f "$MANIFEST" ]]; then
+    printf 'ERROR: manifest not found: %s\n' "$MANIFEST" >&2
+    printf 'RESULT: FAIL\n'
+    exit 1
+fi
+
+java_violations=0
+while IFS= read -r -d '' java_file; do
+    matches="$(grep -nE -- "$JAVA_PATTERN" "$java_file" || true)"
+    if [[ -n "$matches" ]]; then
+        while IFS= read -r match_line; do
+            if [[ -n "$match_line" ]]; then
+                java_violations=$((java_violations + 1))
+                printf 'FORBIDDEN JAVA: %s:%s\n' "$java_file" "$match_line"
+            fi
+        done <<< "$matches"
+    fi
+done < <(find "$SRC_DIR" -type f -name '*.java' -print0)
+
+manifest_issues="${TMP_DIR}/manifest_issues.txt"
+manifest_error="${TMP_DIR}/manifest_error.txt"
+set +e
+python3 - "$MANIFEST" > "$manifest_issues" 2> "$manifest_error" <<'PY'
+import sys
+import xml.parsers.expat
+
+path = sys.argv[1]
+forbidden = {
+    "android.permission.INTERNET",
+    "android.permission.READ_MEDIA_IMAGES",
+    "android.permission.READ_EXTERNAL_STORAGE",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
+}
+issues = []
+state = {"app_seen": False}
+parser = xml.parsers.expat.ParserCreate()
+
+
+def local_name(name):
+    return name.rsplit(":", 1)[-1]
+
+
+def start_element(name, attrs):
+    tag = local_name(name)
+    line = parser.CurrentLineNumber
+    if tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
+        permission = None
+        for key, value in attrs.items():
+            if key == "android:name" or key.endswith(":name"):
+                permission = value
+                break
+        if permission in forbidden:
+            issues.append((line, "forbidden permission " + permission))
+    if tag == "application":
+        state["app_seen"] = True
+        allow_backup = None
+        for key, value in attrs.items():
+            if key == "android:allowBackup" or key.endswith(":allowBackup"):
+                allow_backup = value
+        if allow_backup != "false":
+            issues.append((line, 'application must declare android:allowBackup="false"'))
+
+
+parser.StartElementHandler = start_element
+try:
+    with open(path, "rb") as handle:
+        parser.ParseFile(handle)
+except (OSError, xml.parsers.expat.ExpatError) as exc:
+    print("manifest parse error: " + str(exc), file=sys.stderr)
+    sys.exit(2)
+
+if not state["app_seen"]:
+    issues.append((0, "manifest has no application element"))
+
+for line, message in issues:
+    print(str(line) + "|" + message)
+sys.exit(1 if issues else 0)
+PY
+manifest_rc=$?
+set -e
+
+manifest_violations=0
+if (( manifest_rc == 0 )); then
+    manifest_violations=0
+elif (( manifest_rc == 1 )); then
+    while IFS='|' read -r line message; do
+        if [[ -n "${line:-}" ]]; then
+            manifest_violations=$((manifest_violations + 1))
+            printf 'FORBIDDEN MANIFEST: %s:%s\n' "$line" "$message"
+        fi
+    done < "$manifest_issues"
+    if (( manifest_violations == 0 )); then
+        manifest_violations=1
+        printf 'FORBIDDEN MANIFEST: parser reported violations without details\n'
+    fi
+else
+    manifest_violations=1
+    printf 'MANIFEST ERROR: %s\n' "$(tr '\n' ' ' < "$manifest_error")" >&2
+fi
+
+if (( java_violations == 0 && manifest_violations == 0 )); then
+    printf 'java_violations=0\nmanifest_violations=0\nRESULT: PASS\n'
+    exit 0
+fi
+printf 'java_violations=%s\nmanifest_violations=%s\nRESULT: FAIL\n' \
+    "$java_violations" "$manifest_violations"
+exit 1

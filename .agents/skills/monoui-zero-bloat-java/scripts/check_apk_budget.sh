@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
+
+APK="${ROOT_DIR}/app/build/outputs/apk/release/app-release.apk"
+MAX_BYTES=200000
+FORBIDDEN_DEP_REGEX='androidx\.appcompat|androidx\.activity|androidx\.exifinterface|com\.google\.android\.material|kotlin-stdlib|com\.github\.bumptech\.glide|io\.coil-kt|coil-kt|coil3|com\.google\.code\.gson|(^|[^[:alnum:]_.-])(glide|coil|gson)([^[:alnum:]_.-]|$)'
+
+usage() {
+    cat <<'USAGE'
+Usage: check_apk_budget.sh [--apk PATH] [--max-bytes N]
+
+Checks the MonoUI release APK byte budget, bundled image/Kotlin entries,
+forbidden res/layout directories, and forbidden Gradle runtime dependencies.
+Exit 0 only when every check passes.
+USAGE
+}
+
+while (( $# > 0 )); do
+    case "$1" in
+        --apk)
+            if (( $# < 2 )); then
+                printf 'ERROR: --apk requires a path\n' >&2
+                exit 2
+            fi
+            APK="$2"
+            shift 2
+            ;;
+        --apk=*)
+            APK="${1#--apk=}"
+            shift
+            ;;
+        --max-bytes)
+            if (( $# < 2 )); then
+                printf 'ERROR: --max-bytes requires a positive integer\n' >&2
+                exit 2
+            fi
+            MAX_BYTES="$2"
+            shift 2
+            ;;
+        --max-bytes=*)
+            MAX_BYTES="${1#--max-bytes=}"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'ERROR: unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if ! [[ "$MAX_BYTES" =~ ^[0-9]+$ ]] || (( MAX_BYTES <= 0 )); then
+    printf 'ERROR: --max-bytes must be a positive integer, got: %s\n' "$MAX_BYTES" >&2
+    exit 2
+fi
+
+case "$APK" in
+    /*) ;;
+    *) APK="${PWD}/${APK}" ;;
+esac
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/monoui-apk-budget.XXXXXX")"
+cleanup() {
+    rm -rf -- "$TMP_DIR"
+}
+trap cleanup EXIT
+
+APK_BYTES=0
+FORBIDDEN_DEPS=0
+FAILURES=0
+
+record_failure() {
+    FAILURES=$((FAILURES + 1))
+    printf 'FAIL: %s\n' "$*" >&2
+}
+
+print_summary_and_exit() {
+    local result="$1"
+    printf 'apk_bytes=%s\n' "$APK_BYTES"
+    printf 'forbidden_deps=%s\n' "$FORBIDDEN_DEPS"
+    printf 'RESULT: %s\n' "$result"
+    if [[ "$result" == "PASS" ]]; then
+        exit 0
+    fi
+    exit 1
+}
+
+detect_java_major() {
+    local java_bin="$1"
+    local version_line=""
+    if [[ ! -x "$java_bin" ]]; then
+        printf '0\n'
+        return 0
+    fi
+    version_line="$("$java_bin" -version 2>&1 | grep -m1 -E 'version[[:space:]]+"' || true)"
+    local re_legacy='version[[:space:]]+"1\.([0-9]+)'
+    local re_modern='version[[:space:]]+"([0-9]+)'
+    if [[ "$version_line" =~ $re_legacy ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+    elif [[ "$version_line" =~ $re_modern ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+    else
+        printf '0\n'
+    fi
+}
+
+find_jdk17() {
+    local candidate=""
+    local major=""
+    if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+        major="$(detect_java_major "${JAVA_HOME}/bin/java")"
+        if (( major >= 17 )); then
+            printf '%s\n' "$JAVA_HOME"
+            return 0
+        fi
+    fi
+    local candidates=()
+    if [[ -n "${HOME:-}" ]]; then
+        candidates+=("${HOME}/.local/opt/jdk17")
+    fi
+    candidates+=(
+        "/usr/lib/jvm/java-17-openjdk"
+        "/usr/lib/jvm/java-17-openjdk-amd64"
+        "/usr/lib/jvm/temurin-17-jdk-amd64"
+    )
+    for candidate in "${candidates[@]}"; do
+        if [[ -x "${candidate}/bin/java" ]]; then
+            major="$(detect_java_major "${candidate}/bin/java")"
+            if (( major >= 17 )); then
+                printf '%s\n' "$candidate"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+if [[ ! -f "$APK" ]]; then
+    record_failure "APK not found: $APK"
+    print_summary_and_exit FAIL
+fi
+
+APK_BYTES="$(wc -c < "$APK" | tr -d '[:space:]')"
+printf 'APK: %s (%s bytes, max %s)\n' "$APK" "$APK_BYTES" "$MAX_BYTES"
+if (( APK_BYTES >= MAX_BYTES )); then
+    record_failure "APK size ${APK_BYTES} bytes is at or above max-bytes ${MAX_BYTES}"
+fi
+
+if ! command -v unzip >/dev/null 2>&1; then
+    record_failure "unzip is required to inspect APK entries"
+else
+    if ! unzip -Z1 -- "$APK" > "${TMP_DIR}/apk_entries" 2> "${TMP_DIR}/unzip_err"; then
+        record_failure "unzip failed to list APK entries: $(tr '\n' ' ' < "${TMP_DIR}/unzip_err")"
+    else
+        bad_entries="$(
+            grep -Ei '(^|/)(res/drawable[^/]*|assets)/.*\.(png|jpg|jpeg|webp)$|(^|/)kotlin/|\.kotlin_module$' \
+                "${TMP_DIR}/apk_entries" || true
+        )"
+        if [[ -n "$bad_entries" ]]; then
+            record_failure "APK contains forbidden bundled image or Kotlin entries:"
+            while IFS= read -r entry; do
+                [[ -n "$entry" ]] && printf '  %s\n' "$entry" >&2
+            done <<< "$bad_entries"
+        fi
+    fi
+fi
+
+layout_found=0
+while IFS= read -r -d '' layout_dir; do
+    layout_found=1
+    printf 'FAIL: forbidden res/layout directory: %s\n' "$layout_dir" >&2
+done < <(
+    find "$ROOT_DIR" \
+        \( -type d \( -name .git -o -name build -o -name .gradle -o -name .idea \) -prune \) -o \
+        \( -type d -path '*/res/layout' -print0 \)
+)
+if (( layout_found )); then
+    record_failure "A res/layout directory exists in the repository (outside .git and build outputs)"
+fi
+
+JDK_HOME="$(find_jdk17 || true)"
+if [[ -z "$JDK_HOME" ]]; then
+    record_failure "JDK 17+ not found. Set JAVA_HOME to a JDK 17+ installation or install one at \$HOME/.local/opt/jdk17 or /usr/lib/jvm/java-17-openjdk."
+else
+    export JAVA_HOME="$JDK_HOME"
+    export PATH="${JAVA_HOME}/bin:${PATH}"
+    deps_file="${TMP_DIR}/dependencies.txt"
+    set +e
+    (
+        cd -- "$ROOT_DIR" &&
+        ./gradlew --console=plain :app:dependencies --configuration releaseRuntimeClasspath
+    ) > "$deps_file" 2>&1
+    gradle_status=$?
+    set -e
+    if (( gradle_status != 0 )); then
+        record_failure "Gradle dependency query failed (exit ${gradle_status})"
+        tail -n 20 "$deps_file" >&2 || true
+    else
+        FORBIDDEN_DEPS="$(grep -Ec -- "$FORBIDDEN_DEP_REGEX" "$deps_file" || true)"
+        if (( FORBIDDEN_DEPS > 0 )); then
+            record_failure "Forbidden dependency artifacts found in releaseRuntimeClasspath:"
+            grep -En -- "$FORBIDDEN_DEP_REGEX" "$deps_file" >&2 || true
+        fi
+    fi
+fi
+
+if (( FAILURES == 0 )); then
+    print_summary_and_exit PASS
+fi
+print_summary_and_exit FAIL

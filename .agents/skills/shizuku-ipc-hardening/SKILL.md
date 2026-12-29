@@ -1,0 +1,39 @@
+---
+name: shizuku-ipc-hardening
+description: "Use for Shizuku UserService, AIDL, and uid 2000 IPC hardening; setThemedIcons or UserService expansion; diagnosing content update exit 0 but icons didn't change; shell command injection and ProcessBuilder allowlists; manifest permissions and queries; and R8 keep rules for AIDL Stub and UserService constructors. Do NOT use for MonoUI dependency or APK budget checks, Android Monet/OEM compatibility matrices, or bitmap decoding and ColorMatrix math."
+---
+
+# Shizuku IPC Hardening
+
+Use before editing anything under `app/src/main/java/com/monoui/app/grant/`, `app/src/main/aidl/com/monoui/app/grant/IPrivilegeService.aidl`, `app/proguard-rules.pro`, or manifest permissions and queries. Read `references/aidl-r8-checklist.md` for the exact AIDL, R8, manifest, and Android 16/17 compatibility checklists; run `scripts/audit_shizuku_ipc.sh` after every IPC or manifest change.
+
+## Live Shizuku surface (v1.1.0 baseline)
+
+- AIDL: `app/src/main/aidl/com/monoui/app/grant/IPrivilegeService.aidl` declares `void destroy() = 16777114;` (reserved Shizuku destroy transaction) and `boolean grantSecureSettings() = 1;`.
+- UserService: `app/src/main/java/com/monoui/app/grant/ShizukuGrantService.java` extends `IPrivilegeService.Stub`, exposes public no-arg and public `ShizukuGrantService(Context)` constructors, and runs with shell uid 2000 or root identity in a separate `app_process`. It executes `new ProcessBuilder("/system/bin/pm", "grant", "--user", "0", "com.monoui.app", "android.permission.WRITE_SECURE_SETTINGS")`, returns `process.exitValue() == 0`, and `destroy()` calls `System.exit(0)`.
+- Current hardening gap (close on the next edit; do not claim it is already fixed): live `grantSecureSettings()` uses `waitFor(10, TimeUnit.SECONDS)`, `destroy()`, and an unbounded `StringBuilder` plus `readLine()`. Required target is an overall timeout of at most 5 seconds, `destroyForcibly()` on timeout, and bounded combined stream capture of at most 4096 chars total.
+- Client: `app/src/main/java/com/monoui/app/grant/ShizukuGranter.java` binds `com.monoui.app.grant.ShizukuGrantService` with `Shizuku.UserServiceArgs` (`daemon(false)`, tag `monoui-grant`, process suffix `grant`, version 1); `SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"` and `REQUEST_CODE = 4301`. It casts the binder with `IPrivilegeService.Stub.asInterface(binder)`, calls `grantSecureSettings()`, calls `destroy()`, catches `Throwable`, and unbinds. Current `onServiceConnected` unbinds after the catch block; any edit must unbind in `finally`.
+- Manifest: `app/src/main/AndroidManifest.xml` requests only protected `WRITE_SECURE_SETTINGS` with `tools:ignore="ProtectedPermissions"`, queries only `moe.shizuku.privileged.api`, sets `android:allowBackup="false"` on the application, and declares provider `rikka.shizuku.ShizukuProvider` with authorities `${applicationId}.shizuku`, exported true, and permission `android.permission.INTERACT_ACROSS_USERS_FULL`. Tile services are exported with `android.permission.BIND_QUICK_SETTINGS_TILE`. There are no INTERNET, READ_MEDIA_IMAGES, READ_EXTERNAL_STORAGE, or WRITE_EXTERNAL_STORAGE permissions.
+- R8: `app/proguard-rules.pro` keeps `com.monoui.app.MainActivity` plus lifecycle methods, both tile services, `rikka.shizuku.**`, `moe.shizuku.**`, and `com.monoui.app.grant.**`; release builds use `isMinifyEnabled=true` and `isShrinkResources=true`.
+
+## Mandatory security rules
+
+- Never pass strings to `sh -c`, never call `Runtime.getRuntime().exec(String)`, never invoke `/system/bin/sh`, and never start `ProcessBuilder` with the executable `"sh"`. Use only `ProcessBuilder(String[])` with an allowlisted executable and fixed argv; for the grant flow that is the live `/system/bin/pm` argv above. Validate any dynamic package name against `^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$` and length at most 128 before use; validate user IDs and command verbs against fixed allowlists.
+- Process safety: enforce an overall timeout of at most 5 seconds; on timeout call `process.destroyForcibly()` and return failure; close streams. Cap combined stdout/stderr capture at 4096 chars total (truncate safely, keep draining or close without blocking, never unbounded `readLine`). Return false on timeout or non-zero exit.
+- Output validation: `pm grant` and `content update` can exit 0 while failing silently. Always capture and inspect combined stdout and stderr; return failure when output contains `SecurityException`, `Permission Denial`, `Error while accessing provider`, or `Could not find provider`, even when exit code is 0. Redirect stderr into the bounded capture or read both bounded streams.
+- UserService lifecycle: in `ShizukuGranter`, arrange `Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)` in a `finally` block and reset `binding`; keep `Shizuku.addBinderReceivedListenerSticky`, `addBinderDeadListener`, and `addRequestPermissionResultListener` paired with removals in `destroy()`. Guard every binder and Shizuku call with `Throwable` or `RemoteException` handling so dead or stopped Shizuku never crashes `MainActivity`.
+- Manifest and package visibility: keep zero `INTERNET` and zero `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`, and `WRITE_EXTERNAL_STORAGE`; keep `android:allowBackup="false"`; keep queries limited to packages actually queried (`moe.shizuku.privileged.api` live); never add `QUERY_ALL_PACKAGES`. Do not add a manifest component for the UserService; Shizuku binds it through the binder protocol.
+- Android 16/17 graceful degradation: on API 36/37 Shizuku may be stopped, uninstalled, outdated, or incompatible with the OS. Keep `isShizukuRunning()` implemented as `Shizuku.pingBinder() && !Shizuku.isPreV11()` inside a `Throwable` catch; keep `requestGrant()` rejecting Shizuku version below 10 with a clear message; never crash if Shizuku is absent. Retain the ADB fallback: `OnboardingView.ADB_COMMAND` is `"adb shell pm grant com.monoui.app android.permission.WRITE_SECURE_SETTINGS"` shown under Advanced, and `scripts/verify_device.sh` uses the same grant. Keep both in sync.
+- R8/release: after minification, AIDL interfaces, generated Stub/Proxy, and UserService constructors must survive. Preserve the live keeps and apply the explicit rules in `references/aidl-r8-checklist.md`; verify release builds still launch and the Shizuku binder cast succeeds.
+- Planned v1.2.0 `setThemedIcons` and UserService expansion (planned v1.2.0, not present): if new AIDL transactions or UserService methods are added later, apply every rule above, keep no shell-string command path, validate arguments strictly, inspect exit-0 output, bound timeout and streams, extend R8 keeps, and add hostile unit tests. Do not describe `setThemedIcons` as live v1.1.0 behavior.
+
+## Verification
+
+Run from repo root. The script scans production Java and parses the manifest; paths with spaces are handled.
+
+```bash
+.agents/skills/shizuku-ipc-hardening/scripts/audit_shizuku_ipc.sh
+.agents/skills/shizuku-ipc-hardening/scripts/audit_shizuku_ipc.sh --src app/src/main/java --manifest app/src/main/AndroidManifest.xml
+```
+
+Pass criteria: exit 0 and final line `RESULT: PASS` with zero Java and manifest violations. The audit fails on `Runtime.getRuntime().exec(`, `"sh", "-c"`, `/system/bin/sh`, `new ProcessBuilder("sh"`, any INTERNET, READ_MEDIA_IMAGES, READ_EXTERNAL_STORAGE, or WRITE_EXTERNAL_STORAGE permission, or an application that omits `android:allowBackup="false"`. Negative proofs: a temporary source containing `Runtime.getRuntime().exec("sh -c id");` must fail, and a temporary manifest declaring INTERNET and `allowBackup="false"` must fail. For app edits also run `./gradlew :app:testDebugUnitTest` and `lintRelease` with JDK 17 and check the release build; skill-only work must leave app files untouched.
