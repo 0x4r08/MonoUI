@@ -16,7 +16,7 @@ java -version                # must report 17.x
 ./gradlew testDebugUnitTest lintRelease assembleRelease bundleRelease
 ```
 
-Expected v2.0.0 baseline: 183 unit tests pass across twelve pure-JVM suites
+Expected v2.0.0 baseline: 189 unit tests pass across twelve pure-JVM suites
 with 0 skipped (release gate floor at least 120; historical 44-test v1.1 and
 79-test v1.3.0 baselines exceeded), lint report has 0 errors and 0 warnings,
 the release APK is strictly below 320000 bytes (target 180000-260000 bytes),

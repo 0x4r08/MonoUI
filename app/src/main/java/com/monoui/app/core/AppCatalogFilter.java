@@ -179,7 +179,7 @@ public final class AppCatalogFilter {
                 if (app == null) {
                     continue;
                 }
-                if (hiddenKeys != null && hiddenKeys.contains(app.componentKey)) {
+                if (AppCategorizer.isHiddenComponent(app.componentKey, hiddenKeys)) {
                     continue;
                 }
                 visible.add(app);
@@ -207,7 +207,7 @@ public final class AppCatalogFilter {
             if (app == null) {
                 continue;
             }
-            if (hiddenKeys != null && hiddenKeys.contains(app.componentKey)) {
+            if (AppCategorizer.isHiddenComponent(app.componentKey, hiddenKeys)) {
                 continue;
             }
             String resolved = AppCategorizer.resolveCategoryId(

@@ -1039,6 +1039,10 @@ def stale_docs_guard_problems(skills_dir: Path, root: Path):
         re.compile(r"\bLight\s+Mono\b"),
         re.compile(r"\bDark\s+Plate\b"),
         re.compile(r"\bNoir\s+Contrast\b"),
+        re.compile(
+            r"\bTier\s*3\b(?:(?!\bTier\s*2\b)[\s\S]){0,400}?\bSRC_IN\b",
+            re.IGNORECASE,
+        ),
     ]
     scan_paths = sorted(skills_dir.rglob("*.md")) + [
         root / "README.md",
@@ -1398,6 +1402,46 @@ def run_documentation_contracts(report: Report) -> None:
                 "stale docs guard accepts WallpaperMath MONO_LIGHT seed wording",
                 "legitimate seed wording rejected: " + "; ".join(live_seed_issues),
             )
+        rubric.write_text(
+            clean_contract
+            + "Tier 3 renders foreground knockout and\n"
+            + "tints via `PorterDuff.Mode.SRC_IN`.\n",
+            encoding="utf-8",
+        )
+        tier3_src_in_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if any("SRC_IN" in issue or "Tier\\s*3" in issue for issue in tier3_src_in_issues):
+            report.ok(
+                "stale docs guard rejects Tier 3 SRC_IN tint claim",
+                "obsolete Tier 3 SRC_IN tint wording rejected in temp fixture",
+            )
+        else:
+            report.fail(
+                "stale docs guard rejects Tier 3 SRC_IN tint claim",
+                "obsolete Tier 3 SRC_IN claim was not rejected: "
+                + "; ".join(tier3_src_in_issues),
+            )
+        rubric.write_text(
+            clean_contract
+            + "Tier 2 uses `AdaptiveIconDrawable.getMonochrome()` + optical crop + "
+            + "`PorterDuff.Mode.SRC_IN` tint (Tier 2 only).\n"
+            + "Tier 3 uses foreground/legacy iterative flood-fill knockout + "
+            + "`IconKnockoutMath.convertToMonochromeGlyph` direct RGB glyph assignment "
+            + "and >99%-erasure fail-safe restore.\n",
+            encoding="utf-8",
+        )
+        tier2_src_in_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if not tier2_src_in_issues:
+            report.ok(
+                "stale docs guard accepts Tier 2 SRC_IN wording",
+                "accurate Tier 2 SRC_IN + Tier 3 direct RGB fixture accepted",
+            )
+        else:
+            report.fail(
+                "stale docs guard accepts Tier 2 SRC_IN wording",
+                "accurate Tier 2 SRC_IN fixture rejected: "
+                + "; ".join(tier2_src_in_issues),
+            )
+        rubric.write_text(clean_contract, encoding="utf-8")
 
 
 def run_python_harness(code: str, timeout: int = 30):

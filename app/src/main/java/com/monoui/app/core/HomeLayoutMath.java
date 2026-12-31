@@ -83,6 +83,8 @@ public final class HomeLayoutMath {
         }
     }
 
+    /** Reserved bottom band (dp) keeping slots above the 60dp search-pill zone. */
+    public static final float SEARCH_PILL_RESERVE_DP = 68f;
     private static final float FALLBACK_WIDTH_DP = 360f;
     private static final float FALLBACK_HEIGHT_DP = 800f;
     private static final int LEFT_RAIL_RAIL_SLOTS = 7;
@@ -235,8 +237,13 @@ public final class HomeLayoutMath {
             float heightDp) {
         List<SlotRect> slots = new ArrayList<>(columns * rowsWanted);
         float rowHeight = Math.max(baseRowHeight, MIN_TOUCH_DP / heightDp);
+        float reserveBottomNorm = (heightDp - SEARCH_PILL_RESERVE_DP) / heightDp;
+        float effectiveBottom = Math.min(bottomNorm, reserveBottomNorm);
+        if (effectiveBottom <= MIN_TOP_NORM) {
+            return slots;
+        }
         float[] tops = new float[rowsWanted];
-        tops[rowsWanted - 1] = bottomNorm - rowHeight;
+        tops[rowsWanted - 1] = effectiveBottom - rowHeight;
         for (int row = rowsWanted - 2; row >= 0; row--) {
             tops[row] = tops[row + 1] - rowHeight - gapY;
         }
@@ -273,10 +280,15 @@ public final class HomeLayoutMath {
         float baseSlot = Math.min(widthDp * 0.138f, heightDp * 0.062f);
         float slot = Math.max(MIN_TOUCH_DP, baseSlot);
         float centerX = widthDp * 0.5f;
-        float centerY = heightDp - heightDp * 0.02f - slot * 0.5f;
+        float naturalCenterY = heightDp - heightDp * 0.02f - slot * 0.5f;
+        float reservedCenterY = heightDp - SEARCH_PILL_RESERVE_DP - slot * 0.5f;
+        float centerY = Math.min(naturalCenterY, reservedCenterY);
         float maxRadiusByWidth = widthDp * 0.5f - slot * 0.5f - widthDp * 0.02f;
         float maxRadiusByHeight = centerY - heightDp * 0.02f - slot * 0.5f;
-        float radiusLimit = Math.min(maxRadiusByWidth, maxRadiusByHeight);
+        float topMarginNorm = Math.min(0.55f, 0.55f * heightDp / 800f);
+        float maxRadiusByTop = centerY - topMarginNorm * heightDp - slot * 0.5f;
+        float radiusLimit = Math.min(Math.min(maxRadiusByWidth, maxRadiusByHeight),
+            maxRadiusByTop);
         if (radiusLimit <= 0f) {
             return slots;
         }

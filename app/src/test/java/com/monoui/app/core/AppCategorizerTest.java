@@ -285,6 +285,113 @@ public class AppCategorizerTest {
     }
 
     @Test
+    public void canonicalizeComponentKeyNormalizesShorthandSafely() {
+        assertEquals("com.foo/com.foo.Main",
+            AppCategorizer.canonicalizeComponentKey(" com.foo/.Main "));
+        assertEquals("com.foo/com.foo.Main",
+            AppCategorizer.canonicalizeComponentKey("com.foo/com.foo.Main"));
+        assertEquals("com.foo/com.foo.ui.Main",
+            AppCategorizer.canonicalizeComponentKey("com.foo/.ui.Main"));
+        assertEquals("pkg/cls", AppCategorizer.canonicalizeComponentKey("pkg/cls"));
+        assertEquals("", AppCategorizer.canonicalizeComponentKey(null));
+        assertEquals("", AppCategorizer.canonicalizeComponentKey("   "));
+        assertEquals("/x", AppCategorizer.canonicalizeComponentKey(" /x "));
+        assertEquals("pkg/", AppCategorizer.canonicalizeComponentKey("pkg/"));
+        assertEquals("a/b/c", AppCategorizer.canonicalizeComponentKey("a/b/c"));
+        assertEquals("pkg/.", AppCategorizer.canonicalizeComponentKey("pkg/."));
+    }
+
+    @Test
+    public void widgetIdOwnershipCountsHeaderStackOccurrencesAndSlots() {
+        LauncherConfigModels.WidgetStackData sharedStack =
+            new LauncherConfigModels.WidgetStackData(
+                "shared", Collections.singletonList(5), 0, 120);
+        LauncherConfigModels.WidgetStackData multiStack =
+            new LauncherConfigModels.WidgetStackData(
+                "multi", Arrays.asList(5, 9, 5), 0, 120);
+        LauncherConfigModels.HomeSlot slotWithWidget =
+            new LauncherConfigModels.HomeSlot(0, LauncherConfigModels.SlotType.APP,
+                "a/a.Main", "", 5, "");
+        LauncherConfigModels.HomeSlot slotWithoutWidget =
+            new LauncherConfigModels.HomeSlot(1, LauncherConfigModels.SlotType.APP,
+                "b/b.Main", "", -1, "");
+
+        assertEquals(3, LauncherConfigModels.countWidgetIdOwners(
+            5, 5, Collections.singletonList(sharedStack),
+            Collections.singletonList(slotWithWidget)));
+        assertTrue(LauncherConfigModels.isWidgetIdReferencedElsewhere(
+            5, 5, Collections.singletonList(sharedStack),
+            Collections.singletonList(slotWithWidget)));
+
+        assertEquals(1, LauncherConfigModels.countWidgetIdOwners(
+            9, -1, Collections.singletonList(multiStack), null));
+        assertTrue(LauncherConfigModels.isWidgetIdReferencedElsewhere(
+            9, -1, Collections.singletonList(multiStack), null));
+        assertEquals(2, LauncherConfigModels.countWidgetIdOwners(
+            5, -1, Collections.singletonList(multiStack), null));
+
+        assertEquals(0, LauncherConfigModels.countWidgetIdOwners(
+            99, 5, Collections.singletonList(sharedStack),
+            Arrays.asList(slotWithWidget, slotWithoutWidget)));
+        assertFalse(LauncherConfigModels.isWidgetIdReferencedElsewhere(
+            99, 5, Collections.singletonList(sharedStack),
+            Arrays.asList(slotWithWidget, slotWithoutWidget)));
+
+        assertEquals(0, LauncherConfigModels.countWidgetIdOwners(
+            -1, -1, Collections.singletonList(sharedStack),
+            Collections.singletonList(slotWithWidget)));
+        assertFalse(LauncherConfigModels.isWidgetIdReferencedElsewhere(
+            -5, 5, Collections.singletonList(sharedStack),
+            Collections.singletonList(slotWithWidget)));
+
+        assertEquals(1, LauncherConfigModels.countWidgetIdOwners(5, 5, null, null));
+        assertEquals(0, LauncherConfigModels.countWidgetIdOwners(5, -1, null, null));
+        assertTrue(LauncherConfigModels.isWidgetIdReferencedElsewhere(5, 5, null, null));
+        assertFalse(LauncherConfigModels.isWidgetIdReferencedElsewhere(5, -1, null, null));
+
+        List<LauncherConfigModels.WidgetStackData> stacksWithNulls =
+            Arrays.asList(null, sharedStack, null);
+        List<LauncherConfigModels.HomeSlot> slotsWithNulls =
+            Arrays.asList(null, slotWithWidget, slotWithoutWidget);
+        assertEquals(3, LauncherConfigModels.countWidgetIdOwners(
+            5, 5, stacksWithNulls, slotsWithNulls));
+        assertEquals(1, LauncherConfigModels.countWidgetIdOwners(
+            5, 5, Collections.emptyList(), Collections.emptyList()));
+        assertEquals(1, LauncherConfigModels.countWidgetIdOwners(
+            5, -1, Collections.emptyList(),
+            Collections.singletonList(slotWithWidget)));
+    }
+
+    @Test
+    public void hiddenKeysCanonicalizeShorthandForFilteringAndLists() {
+        Set<String> shorthand = new HashSet<>(Collections.singletonList("com.foo/.Main"));
+        assertTrue(AppCategorizer.isHiddenComponent("com.foo/com.foo.Main", shorthand));
+        assertTrue(AppCategorizer.isHiddenComponent(" com.foo/.Main ", shorthand));
+        assertFalse(AppCategorizer.isHiddenComponent("com.foo/.Other", shorthand));
+
+        Set<String> canonical = Collections.singleton("com.foo/com.foo.Main");
+        assertTrue(AppCategorizer.isHiddenComponent("com.foo/.Main", canonical));
+        assertEquals(Collections.singletonList("com.bar/.Main"),
+            AppCategorizer.filterHiddenComponents(
+                Arrays.asList("com.foo/.Main", "com.bar/.Main"), canonical));
+
+        AppCatalogFilter.AppRecord fooCanonical = app("com.foo", "com.foo.Main", "Foo");
+        AppCatalogFilter.AppRecord fooShorthand = app("com.foo", ".Main", "Foo");
+        assertTrue(AppCategorizer.visibleApps(
+            Collections.singletonList(fooCanonical), shorthand).isEmpty());
+        assertEquals(Collections.singletonList("Foo"),
+            labels(AppCategorizer.hiddenApps(
+                Collections.singletonList(fooCanonical), shorthand)));
+        assertTrue(AppCategorizer.visibleApps(
+            Collections.singletonList(fooShorthand), canonical).isEmpty());
+        assertEquals(Collections.singletonList("Foo"),
+            labels(AppCategorizer.hiddenApps(
+                Collections.singletonList(fooShorthand), canonical)));
+        assertTrue(AppCategorizer.groupByCategory(
+            Collections.singletonList(fooCanonical), null, shorthand, null).isEmpty());
+    }
+
+    @Test
     public void isHiddenComponentTrimsKeysAndToleratesNulls() {
         Set<String> hidden = new HashSet<>(Arrays.asList(
             "com.b/com.b.Main", " com.c/com.c.Main "));

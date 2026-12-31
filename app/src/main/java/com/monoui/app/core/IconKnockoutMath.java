@@ -12,39 +12,63 @@ public final class IconKnockoutMath {
     public static final float BASE_FILL_FRACTION = 0.80f;
     public static final float MIN_DRAW_SCALE = 0.5f;
     public static final float MAX_DRAW_SCALE = 3.0f;
-    private static final int MIN_EDGE_OPAQUE_PERCENT = 45;
+    private static final float MIN_CORNER_PLATE_COVERAGE = 0.30f;
+    private static final float MIN_PERIMETER_PLATE_COVERAGE = 0.25f;
+    private static final float MIN_EDGE_BAND_PLATE_COVERAGE = 0.55f;
+    private static final float MIN_AGGREGATE_EDGE_PLATE_COVERAGE = 0.50f;
+    private static final float MIN_OPAQUE_AREA_PLATE_COVERAGE = 0.75f;
     private static final int BUCKET_COUNT = 16 * 16 * 16;
 
     private IconKnockoutMath() {
     }
 
     /**
-     * Samples the four corner bands plus the four edge-midpoint bands (band
-     * thickness max(1, min(w,h)/14)) and returns the dominant opaque (alpha >= 180)
-     * color cluster as {r, g, b, confidencePercent in 0..100}. When corner bands
-     * are fully transparent (large-radius rounded plates), opaque edge-midpoint
-     * coverage >=45% acts as the plate fallback; truly transparent frameless icons
-     * or glyphs with only a tiny perimeter touch return {0,0,0,0}.
+     * Samples corner bands, edge-midpoint bands, whole-image opaque area, and the
+     * outer 1px perimeter to distinguish true icon plates from frameless glyphs.
+     * Returns dominant plate color as {r, g, b, confidencePercent in 0..100}, or
+     * {0,0,0,0} unless substantial consistent plate evidence exists.
      */
     public static int[] sampleCornerPlateColor(int[] pixels, int w, int h) {
         if (pixels == null || w <= 0 || h <= 0 || (long) w * h > pixels.length) {
             return new int[] {0, 0, 0, 0};
         }
+        long totalPixels = (long) w * h;
+        long opaqueArea = 0L;
+        long perimeterTotal = 0L;
+        long perimeterOpaque = 0L;
+        int total = (int) totalPixels;
+        for (int i = 0; i < total; i++) {
+            int p = pixels[i];
+            boolean opaque = ((p >>> 24) & 0xFF) >= OPAQUE_ALPHA_MIN;
+            if (opaque) {
+                opaqueArea++;
+            }
+            int x = i % w;
+            int y = i / w;
+            if (x == 0 || x == w - 1 || y == 0 || y == h - 1) {
+                perimeterTotal++;
+                if (opaque) {
+                    perimeterOpaque++;
+                }
+            }
+        }
+
         int band = Math.max(1, Math.min(w, h) / 14);
         band = Math.min(band, Math.min(w, h));
         long[] bucketR = new long[BUCKET_COUNT];
         long[] bucketG = new long[BUCKET_COUNT];
         long[] bucketB = new long[BUCKET_COUNT];
         int[] bucketN = new int[BUCKET_COUNT];
-        // counters: 0 cornerTotal, 1 cornerOpaque, 2 edgeTotal, 3 edgeOpaque, 4 opaqueTotal
-        int[] counters = new int[5];
-        scanRegion(pixels, w, h, 0, 0, band, band, true, bucketR, bucketG, bucketB, bucketN,
-            counters);
-        scanRegion(pixels, w, h, w - band, 0, w, band, true,
+        // counters: 0 cornerTotal, 1 cornerOpaque, 2 edgeTotal, 3 edgeOpaque,
+        // 4 opaqueSampleTotal, 5..8 per-edge totals, 9..12 per-edge opaque totals
+        int[] counters = new int[13];
+        scanRegion(pixels, w, h, 0, 0, band, band, true, -1, bucketR, bucketG, bucketB,
+            bucketN, counters);
+        scanRegion(pixels, w, h, w - band, 0, w, band, true, -1,
             bucketR, bucketG, bucketB, bucketN, counters);
-        scanRegion(pixels, w, h, 0, h - band, band, h, true,
+        scanRegion(pixels, w, h, 0, h - band, band, h, true, -1,
             bucketR, bucketG, bucketB, bucketN, counters);
-        scanRegion(pixels, w, h, w - band, h - band, w, h, true,
+        scanRegion(pixels, w, h, w - band, h - band, w, h, true, -1,
             bucketR, bucketG, bucketB, bucketN, counters);
         int cornerTotal = counters[0];
         int cornerOpaque = counters[1];
@@ -53,31 +77,52 @@ public final class IconKnockoutMath {
         int midRight = Math.min(w, midX + band);
         int midY = Math.max(0, (h - band) / 2);
         int midBottom = Math.min(h, midY + band);
-        scanRegion(pixels, w, h, midX, 0, midRight, band, false,
+        scanRegion(pixels, w, h, midX, 0, midRight, band, false, 0,
             bucketR, bucketG, bucketB, bucketN, counters);
-        scanRegion(pixels, w, h, midX, h - band, midRight, h, false,
+        scanRegion(pixels, w, h, midX, h - band, midRight, h, false, 1,
             bucketR, bucketG, bucketB, bucketN, counters);
-        scanRegion(pixels, w, h, 0, midY, band, midBottom, false,
+        scanRegion(pixels, w, h, 0, midY, band, midBottom, false, 2,
             bucketR, bucketG, bucketB, bucketN, counters);
-        scanRegion(pixels, w, h, w - band, midY, w, midBottom, false,
+        scanRegion(pixels, w, h, w - band, midY, w, midBottom, false, 3,
             bucketR, bucketG, bucketB, bucketN, counters);
         int edgeTotal = counters[2];
         int edgeOpaque = counters[3];
         int opaqueTotal = counters[4];
 
-        if (opaqueTotal <= 0) {
+        float areaCoverage = totalPixels > 0
+            ? (float) ((double) opaqueArea / (double) totalPixels) : 0f;
+        float perimeterCoverage = perimeterTotal > 0
+            ? (float) ((double) perimeterOpaque / (double) perimeterTotal) : 0f;
+        float cornerCoverage = cornerTotal > 0
+            ? (float) cornerOpaque / cornerTotal : 0f;
+        float aggregateEdgeCoverage = edgeTotal > 0
+            ? (float) edgeOpaque / edgeTotal : 0f;
+        float minEdgeCoverage = 1f;
+        boolean allEdgeBandsPresent = true;
+        for (int edge = 0; edge < 4; edge++) {
+            int edgeBandTotal = counters[5 + edge];
+            if (edgeBandTotal <= 0) {
+                allEdgeBandsPresent = false;
+                minEdgeCoverage = 0f;
+            } else {
+                float coverage = (float) counters[9 + edge] / edgeBandTotal;
+                if (coverage < minEdgeCoverage) {
+                    minEdgeCoverage = coverage;
+                }
+            }
+        }
+        boolean cornerPlate = cornerCoverage >= MIN_CORNER_PLATE_COVERAGE
+            && perimeterCoverage >= MIN_PERIMETER_PLATE_COVERAGE
+            && aggregateEdgeCoverage >= MIN_AGGREGATE_EDGE_PLATE_COVERAGE;
+        boolean perimeterPlate = areaCoverage >= MIN_OPAQUE_AREA_PLATE_COVERAGE
+            && perimeterCoverage >= MIN_PERIMETER_PLATE_COVERAGE
+            && allEdgeBandsPresent
+            && minEdgeCoverage >= MIN_EDGE_BAND_PLATE_COVERAGE;
+        if (!cornerPlate && !perimeterPlate) {
             return new int[] {0, 0, 0, 0};
         }
-        boolean edgeFallback = false;
-        if (cornerOpaque <= 0) {
-            if (cornerTotal <= 0 || edgeTotal <= 0 || edgeOpaque <= 0) {
-                return new int[] {0, 0, 0, 0};
-            }
-            if ((long) edgeOpaque * 100L
-                    < (long) edgeTotal * (long) MIN_EDGE_OPAQUE_PERCENT) {
-                return new int[] {0, 0, 0, 0};
-            }
-            edgeFallback = true;
+        if (opaqueTotal <= 0) {
+            return new int[] {0, 0, 0, 0};
         }
 
         int dominantBucket = -1;
@@ -94,20 +139,17 @@ public final class IconKnockoutMath {
         int r = clampChannel((int) Math.round((double) bucketR[dominantBucket] / dominantCount));
         int g = clampChannel((int) Math.round((double) bucketG[dominantBucket] / dominantCount));
         int b = clampChannel((int) Math.round((double) bucketB[dominantBucket] / dominantCount));
-        int confidence = (int) Math.round(100.0 * dominantCount / opaqueTotal);
-        confidence = Math.max(0, Math.min(100, confidence));
-        if (edgeFallback && confidence < MIN_EDGE_OPAQUE_PERCENT) {
-            confidence = MIN_EDGE_OPAQUE_PERCENT;
-        }
-        if (confidence == 0) {
-            confidence = 1;
-        }
+        float colorConsistency = (float) dominantCount / opaqueTotal;
+        float evidence = Math.max(areaCoverage,
+            Math.min(1f, cornerCoverage + perimeterCoverage + aggregateEdgeCoverage));
+        int confidence = (int) Math.round(100.0 * colorConsistency * evidence);
+        confidence = Math.max(1, Math.min(100, confidence));
         return new int[] {r, g, b, confidence};
     }
 
     private static void scanRegion(int[] pixels, int w, int h, int x0, int y0, int x1, int y1,
-            boolean corner, long[] bucketR, long[] bucketG, long[] bucketB, int[] bucketN,
-            int[] counters) {
+            boolean corner, int edgeIndex, long[] bucketR, long[] bucketG, long[] bucketB,
+            int[] bucketN, int[] counters) {
         int startX = Math.max(0, x0);
         int endX = Math.min(w, x1);
         int startY = Math.max(0, y0);
@@ -118,6 +160,9 @@ public final class IconKnockoutMath {
                     counters[0]++;
                 } else {
                     counters[2]++;
+                    if (edgeIndex >= 0 && edgeIndex < 4) {
+                        counters[5 + edgeIndex]++;
+                    }
                 }
                 int p = pixels[y * w + x];
                 if (((p >>> 24) & 0xFF) >= OPAQUE_ALPHA_MIN) {
@@ -125,6 +170,9 @@ public final class IconKnockoutMath {
                         counters[1]++;
                     } else {
                         counters[3]++;
+                        if (edgeIndex >= 0 && edgeIndex < 4) {
+                            counters[9 + edgeIndex]++;
+                        }
                     }
                     counters[4]++;
                     addBucket(p, bucketR, bucketG, bucketB, bucketN);

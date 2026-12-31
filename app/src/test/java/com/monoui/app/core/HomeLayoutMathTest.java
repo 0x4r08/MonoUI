@@ -280,6 +280,7 @@ public class HomeLayoutMathTest {
             {800f, 360f}, {915f, 412f}, {720f, 400f}, {800f, 480f},
             {2560f, 1600f}
         };
+        assertEquals(68f, HomeLayoutMath.SEARCH_PILL_RESERVE_DP, 0f);
         for (float[] dim : profiles) {
             String profile = dim[0] + "x" + dim[1];
             for (HomeLayoutMath.HomeLayoutPreset preset :
@@ -307,6 +308,14 @@ public class HomeLayoutMathTest {
                         right - left >= 48f - 0.02f);
                     assertTrue(context + " raw height>=48 slot " + i + "=" + (bottom - top),
                         bottom - top >= 48f - 0.02f);
+                    float searchPillTopDp = dim[1] - 60f;
+                    float reserveBottomDp = dim[1] - HomeLayoutMath.SEARCH_PILL_RESERVE_DP;
+                    assertTrue(context + " bottom clear of search pill slot " + i
+                        + " bottom=" + bottom + " pillTop=" + searchPillTopDp,
+                        bottom <= searchPillTopDp + 0.02f);
+                    assertTrue(context + " bottom within search reserve slot " + i
+                        + " bottom=" + bottom + " limit=" + reserveBottomDp,
+                        bottom <= reserveBottomDp + 0.02f);
                     rawBoxes[i] = new float[] {left, top, right, bottom};
                     expandedBoxes[i] = expandedTouchBoxDp(rect, dim[0], dim[1]);
                     float[][] box = {expandedBoxes[i]};

@@ -32,7 +32,7 @@ MonoUI never bundles third-party icons. Icon Pack Studio exports are for persona
 
 - **Frameless transparent B&W launcher:** every launchable app gets a crisp transparent glyph (no chunky white plates) via external pack, native monochrome layer, or smart knockout.
 - **Three modular pages:** Widget Page (optional) <-> Home Page <-> App Page; predictive back closes dialogs, Search/Calculator, Edit Mode, then returns to Home and never exits the HOME activity.
-- **Favorites & slots:** migrate your v1.3.0 favorites into Left Rail slots automatically; long-press any slot to edit app, double-tap secondary app/popup widget, folder, hide, or shortcut.
+- **Favorites & slots:** migrate your v1.3.0 favorites into Left Rail slots automatically; long-press any Home slot to open the slot editor (change app, double-tap secondary app or popup widget, create/edit/delete folder, clear slot). App Page long-press actions handle Open, Add to Home, Move to Category, Create Custom Category, Hide/Unhide app, Create B&W Shortcut, and App Info.
 - **B&W Wallpaper Studio:** gallery photo conversion with framework `ImageDecoder` + `ColorMatrix` (True Grayscale, Noir, OLED Dimmed, Soft Matte) or zero-asset procedural AMOLED wallpapers applied to Both/Home/Lock.
 - **Optional static Live Wallpaper:** battery-safe static renderer exposing custom `WallpaperColors` seeds; no animation loops or polling.
 - **1-tap native grayscale shortcut:** opens Android's built-in Color Correction with ordered fallbacks; no AccessibilityService.
@@ -103,9 +103,9 @@ python3 scripts/validate_skills.py
 ./scripts/verify_device.sh
 ```
 
-`verify_device.sh` is device-agnostic: it prints manufacturer/model/API, asserts Android 12+ (API 31+), installs the release APK, verifies only `SET_WALLPAPER` via aapt2/dumpsys with zero forbidden permissions, cold-launches MainActivity and MonoHomeActivity with fail-closed crash/ANR/SecurityException checks, verifies Left Rail Home, App Page category tabs (including horizontal tab-strip swipes), live Search/Calculator (`2+3 = 5`), predictive back staying on Home, frameless icon pixel proof (bright glyph + dark transparent corners), Hidden Apps PIN set/verify/lockout-after-5-failures, widget add/cancel/remove, and checks that `MonoLiveWallpaperService` is resolvable. `--self-test` covers permission-dump fixtures plus API 31-37 capability tiers (Photo Picker, native monochrome, predictive back, RenderEffect blur, app category, edge-to-edge, 600dp resizability/cap).
+`verify_device.sh` is device-agnostic: it prints manufacturer/model/API, asserts Android 12+ (API 31+), installs the release APK, verifies only `SET_WALLPAPER` via aapt2/dumpsys with zero forbidden permissions, cold-launches MainActivity and MonoHomeActivity with fail-closed crash/ANR/SecurityException checks, verifies Left Rail Home, App Page category tabs (including horizontal tab-strip swipes), live Search/Calculator (`2+3 = 5`), predictive back staying on Home, frameless icon pixel proof (bright glyph + local-background-matching transparent corners), Hidden Apps PIN set/verify/lockout-after-5-failures, widget add/cancel/remove, and checks that `MonoLiveWallpaperService` is resolvable. `--self-test` covers permission-dump fixtures plus API 31-37 capability tiers (Photo Picker, native monochrome, predictive back, RenderEffect blur, app category, edge-to-edge, 600dp resizability/cap).
 
-The pure-JVM test baseline is 183 tests across 12 suites (0 skipped/failures), kept above the 120-test release floor.
+The pure-JVM test baseline is 189 tests across 12 suites (0 skipped/failures), kept above the 120-test release floor.
 
 ## Play Console note
 

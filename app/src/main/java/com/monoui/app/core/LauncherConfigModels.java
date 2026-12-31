@@ -403,6 +403,50 @@ public final class LauncherConfigModels {
         return result;
     }
 
+    /**
+     * Counts references to appWidgetId across the header slot (when headerWidgetId
+     * equals a non-negative id), all widget stack id occurrences, and every
+     * HomeSlot.doubleTapWidgetId reference. Negative appWidgetId always returns 0;
+     * null lists/slots are tolerated.
+     */
+    public static int countWidgetIdOwners(int appWidgetId, int headerWidgetId,
+            List<WidgetStackData> stacks, List<HomeSlot> slots) {
+        if (appWidgetId < 0) {
+            return 0;
+        }
+        int count = 0;
+        if (headerWidgetId >= 0 && headerWidgetId == appWidgetId) {
+            count++;
+        }
+        if (stacks != null) {
+            for (WidgetStackData stack : stacks) {
+                if (stack == null || stack.appWidgetIds == null) {
+                    continue;
+                }
+                for (Integer id : stack.appWidgetIds) {
+                    if (id != null && id.intValue() == appWidgetId) {
+                        count++;
+                    }
+                }
+            }
+        }
+        if (slots != null) {
+            for (HomeSlot slot : slots) {
+                if (slot != null && slot.doubleTapWidgetId >= 0
+                        && slot.doubleTapWidgetId == appWidgetId) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** Returns true when any header/stack/HomeSlot reference still owns appWidgetId. */
+    public static boolean isWidgetIdReferencedElsewhere(int appWidgetId, int headerWidgetId,
+            List<WidgetStackData> stacks, List<HomeSlot> slots) {
+        return countWidgetIdOwners(appWidgetId, headerWidgetId, stacks, slots) > 0;
+    }
+
     private static String toRootJson(String key, JSONArray array) {
         try {
             JSONObject root = new JSONObject();

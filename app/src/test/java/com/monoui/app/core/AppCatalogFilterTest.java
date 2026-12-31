@@ -332,6 +332,29 @@ public class AppCatalogFilterTest {
     }
 
     @Test
+    public void hiddenFiltersMatchCanonicalAndShorthandComponentKeys() {
+        AppCatalogFilter.AppRecord fooCanonical =
+            new AppCatalogFilter.AppRecord("com.foo", "com.foo.Main", "Chrome");
+        AppCatalogFilter.AppRecord barShorthand =
+            new AppCatalogFilter.AppRecord("com.bar", ".Main", "Firefox");
+        AppCatalogFilter.AppRecord other =
+            new AppCatalogFilter.AppRecord("com.other", "com.other.Main", "Chrome");
+        List<AppCatalogFilter.AppRecord> apps = Arrays.asList(fooCanonical, barShorthand, other);
+
+        Set<String> hiddenShorthand = Collections.singleton("com.foo/.Main");
+        assertEquals(Arrays.asList("com.other/com.other.Main", "com.bar/.Main"),
+            keys(AppCatalogFilter.filterByQuery(apps, "", hiddenShorthand)));
+        assertEquals(Arrays.asList("com.other/com.other.Main", "com.bar/.Main"),
+            keys(AppCatalogFilter.filterByCategory(apps, null, "internet", hiddenShorthand)));
+
+        Set<String> hiddenCanonical = Collections.singleton("com.bar/com.bar.Main");
+        assertEquals(Arrays.asList("com.foo/com.foo.Main", "com.other/com.other.Main"),
+            keys(AppCatalogFilter.filterByQuery(apps, "", hiddenCanonical)));
+        assertEquals(Arrays.asList("com.foo/com.foo.Main", "com.other/com.other.Main"),
+            keys(AppCatalogFilter.filterByCategory(apps, null, "internet", hiddenCanonical)));
+    }
+
+    @Test
     public void categoryFilterWorksWithNullOverridesAndAlphabeticalOrder() {
         AppCatalogFilter.AppRecord portal =
             new AppCatalogFilter.AppRecord("com.example.app", "com.example.app.Main", "Example");

@@ -223,19 +223,51 @@ public final class AppCategorizer {
     }
 
     /**
-     * Returns true iff a non-null trimmed componentKey matches any trimmed key in
-     * hiddenKeys. Null/blank keys and null sets are tolerated safely.
+     * Canonicalizes "pkg/cls" component keys by trimming and expanding a leading
+     * dot class shorthand ("com.foo/.Main" -> "com.foo/com.foo.Main"). Null/blank
+     * inputs return ""; malformed keys are preserved trimmed without throwing.
+     */
+    public static String canonicalizeComponentKey(String componentKey) {
+        if (componentKey == null) {
+            return "";
+        }
+        String trimmed = componentKey.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        int slash = trimmed.indexOf('/');
+        if (slash <= 0 || slash != trimmed.lastIndexOf('/') || slash == trimmed.length() - 1) {
+            return trimmed;
+        }
+        String pkg = trimmed.substring(0, slash);
+        String cls = trimmed.substring(slash + 1);
+        if (cls.startsWith(".")) {
+            if (cls.length() <= 1) {
+                return trimmed;
+            }
+            cls = pkg + cls;
+        }
+        return pkg + "/" + cls;
+    }
+
+    /**
+     * Returns true iff canonicalized componentKey equals any canonicalized
+     * non-null hidden key. Null/blank keys and null sets are tolerated safely.
      */
     public static boolean isHiddenComponent(String componentKey, Set<String> hiddenKeys) {
         if (componentKey == null || hiddenKeys == null || hiddenKeys.isEmpty()) {
             return false;
         }
-        String trimmedKey = componentKey.trim();
-        if (trimmedKey.isEmpty()) {
+        String canonicalKey = canonicalizeComponentKey(componentKey);
+        if (canonicalKey.isEmpty()) {
             return false;
         }
         for (String hidden : hiddenKeys) {
-            if (hidden != null && trimmedKey.equals(hidden.trim())) {
+            if (hidden == null) {
+                continue;
+            }
+            String canonicalHidden = canonicalizeComponentKey(hidden);
+            if (!canonicalHidden.isEmpty() && canonicalKey.equals(canonicalHidden)) {
                 return true;
             }
         }

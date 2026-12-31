@@ -359,7 +359,7 @@ public class MonoHomeActivity extends Activity {
         });
         widgetPageView.setController(widgetController);
 
-        searchOverlay = new SearchCalcOverlayView(this, app -> launchRecord(app));
+        searchOverlay = new SearchCalcOverlayView(this, app -> launchVisibleRecord(app));
         searchOverlay.setRenderer(iconRenderer, iconStyle, iconPx);
         searchOverlay.setAutoLaunchSingleMatch(preferences.getAutoLaunchSingleMatch());
 
@@ -828,26 +828,18 @@ public class MonoHomeActivity extends Activity {
     }
 
     private boolean isHiddenComponentKey(String componentKey) {
-        if (componentKey == null) {
-            return false;
+        return AppCategorizer.isHiddenComponent(componentKey, preferences.getHiddenKeys());
+    }
+
+    private void launchVisibleRecord(AppCatalogFilter.AppRecord app) {
+        if (destroyed || app == null) {
+            return;
         }
-        String key = componentKey.trim();
-        if (key.isEmpty()) {
-            return false;
+        if (AppCategorizer.isHiddenComponent(app.componentKey, preferences.getHiddenKeys())) {
+            Toast.makeText(this, "App is hidden", Toast.LENGTH_SHORT).show();
+            return;
         }
-        Set<String> hidden = preferences.getHiddenKeys();
-        if (hidden.contains(key)) {
-            return true;
-        }
-        int slash = key.indexOf('/');
-        if (slash > 0 && slash < key.length() - 1) {
-            String pkg = key.substring(0, slash);
-            String cls = key.substring(slash + 1);
-            if (cls.startsWith(".")) {
-                return hidden.contains(pkg + "/" + pkg + cls);
-            }
-        }
-        return false;
+        launchRecord(app);
     }
 
     private void launchComponent(String componentKey) {
@@ -899,7 +891,8 @@ public class MonoHomeActivity extends Activity {
         Set<String> hidden = preferences.getHiddenKeys();
         List<String> keys = new ArrayList<>();
         for (String key : folder.componentKeys) {
-            if (key != null && !key.trim().isEmpty() && !hidden.contains(key.trim())) {
+            if (key != null && !key.trim().isEmpty()
+                    && !AppCategorizer.isHiddenComponent(key, hidden)) {
                 keys.add(key);
             }
         }
@@ -990,9 +983,7 @@ public class MonoHomeActivity extends Activity {
 
                 @Override
                 public void onDeleteWidgetId(int appWidgetId) {
-                    if (widgetController != null && appWidgetId >= 0) {
-                        widgetController.deleteWidgetId(appWidgetId);
-                    }
+                    deleteWidgetIfUnreferenced(appWidgetId);
                 }
             });
     }
@@ -1097,6 +1088,18 @@ public class MonoHomeActivity extends Activity {
         }
     }
 
+    private void deleteWidgetIfUnreferenced(int appWidgetId) {
+        if (appWidgetId < 0 || widgetController == null || preferences == null) {
+            return;
+        }
+        int owners = LauncherConfigModels.countWidgetIdOwners(
+            appWidgetId, preferences.getHeaderWidgetId(),
+            preferences.getWidgetStacks(), normalizedSlots());
+        if (owners <= 0) {
+            widgetController.deleteWidgetId(appWidgetId);
+        }
+    }
+
     private void proceedAfterBind(int widgetId) {
         if (destroyed) {
             if (pendingAllocatedWidgetId >= 0) {
@@ -1140,7 +1143,11 @@ public class MonoHomeActivity extends Activity {
 
     private void onWidgetBindSucceeded(int widgetId) {
         if (destroyed) {
-            widgetController.deleteWidgetId(widgetId);
+            if (pendingAllocatedWidgetId >= 0 && pendingAllocatedWidgetId == widgetId) {
+                deletePendingAllocated();
+            } else if (widgetId >= 0) {
+                widgetController.deleteWidgetId(widgetId);
+            }
             return;
         }
         int target = pendingTarget;
@@ -1195,24 +1202,22 @@ public class MonoHomeActivity extends Activity {
             }
             case TARGET_HEADER: {
                 int oldHeader = preferences.getHeaderWidgetId();
-                if (oldHeader >= 0 && oldHeader != widgetId) {
-                    widgetController.deleteWidgetId(oldHeader);
-                }
                 preferences.setHeaderWidgetId(widgetId);
+                if (oldHeader >= 0 && oldHeader != widgetId) {
+                    deleteWidgetIfUnreferenced(oldHeader);
+                }
                 refreshHeaderWidget(true);
                 Toast.makeText(this, "Header widget added", Toast.LENGTH_SHORT).show();
                 break;
             }
             case TARGET_SLOT_POPUP: {
                 List<LauncherConfigModels.HomeSlot> slots = normalizedSlots();
+                int oldPopupId = -1;
                 boolean found = false;
                 for (int i = 0; i < slots.size(); i++) {
                     LauncherConfigModels.HomeSlot slot = slots.get(i);
                     if (slot.slotId == slotId) {
-                        int oldPopupId = slot.doubleTapWidgetId;
-                        if (oldPopupId >= 0 && oldPopupId != widgetId) {
-                            widgetController.deleteWidgetId(oldPopupId);
-                        }
+                        oldPopupId = slot.doubleTapWidgetId;
                         slots.set(i, new LauncherConfigModels.HomeSlot(
                             slot.slotId, slot.type, slot.primaryComponent,
                             slot.doubleTapComponent, widgetId, slot.folderId));
@@ -1226,6 +1231,9 @@ public class MonoHomeActivity extends Activity {
                     return;
                 }
                 preferences.setHomeSlots(slots);
+                if (oldPopupId >= 0 && oldPopupId != widgetId) {
+                    deleteWidgetIfUnreferenced(oldPopupId);
+                }
                 refreshHomeData();
                 Toast.makeText(this, "Popup widget set", Toast.LENGTH_SHORT).show();
                 break;
@@ -1282,9 +1290,6 @@ public class MonoHomeActivity extends Activity {
         if (destroyed || stackId == null) {
             return;
         }
-        if (widgetId >= 0) {
-            widgetController.deleteWidgetId(widgetId);
-        }
         List<LauncherConfigModels.WidgetStackData> updated = new ArrayList<>();
         for (LauncherConfigModels.WidgetStackData stack : preferences.getWidgetStacks()) {
             if (stack == null) {
@@ -1303,6 +1308,9 @@ public class MonoHomeActivity extends Activity {
             }
         }
         preferences.setWidgetStacks(updated);
+        if (widgetId >= 0) {
+            deleteWidgetIfUnreferenced(widgetId);
+        }
         refreshWidgetPage();
         Toast.makeText(this, "Widget removed", Toast.LENGTH_SHORT).show();
     }
@@ -1312,6 +1320,7 @@ public class MonoHomeActivity extends Activity {
             return;
         }
         List<LauncherConfigModels.WidgetStackData> updated = new ArrayList<>();
+        Set<Integer> removedIds = new HashSet<>();
         for (LauncherConfigModels.WidgetStackData stack : preferences.getWidgetStacks()) {
             if (stack == null) {
                 continue;
@@ -1319,7 +1328,7 @@ public class MonoHomeActivity extends Activity {
             if (stack.stackId.equals(stackId)) {
                 for (Integer id : stack.appWidgetIds) {
                     if (id != null && id >= 0) {
-                        widgetController.deleteWidgetId(id);
+                        removedIds.add(id);
                     }
                 }
             } else {
@@ -1327,6 +1336,11 @@ public class MonoHomeActivity extends Activity {
             }
         }
         preferences.setWidgetStacks(updated);
+        for (Integer id : removedIds) {
+            if (id != null) {
+                deleteWidgetIfUnreferenced(id);
+            }
+        }
         refreshWidgetPage();
         Toast.makeText(this, "Widget removed", Toast.LENGTH_SHORT).show();
     }
@@ -1373,8 +1387,8 @@ public class MonoHomeActivity extends Activity {
         remove.setLayoutParams(removeParams);
         remove.setOnClickListener(view -> {
             dismissActiveDialog();
-            widgetController.deleteWidgetId(headerId);
             preferences.setHeaderWidgetId(-1);
+            deleteWidgetIfUnreferenced(headerId);
             refreshHeaderWidget(true);
             Toast.makeText(this, "Widget removed", Toast.LENGTH_SHORT).show();
         });

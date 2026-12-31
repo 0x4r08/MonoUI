@@ -44,7 +44,7 @@ loader, JSON library, ViewPager2, or XML layout; run
   requests immediately and propose the Framework replacement in
   `references/forbidden-deps.md`; do not make a partial dependency edit or
   suppress lint.
-- Keep JVM tests green: 183 live tests at v2.0.0 across twelve pure-JVM suites
+- Keep JVM tests green: 189 live tests at v2.0.0 across twelve pure-JVM suites
   (release gate floor at least 120, 0 skipped) under
   `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
@@ -89,22 +89,31 @@ loader, JSON library, ViewPager2, or XML layout; run
   next-alarm line updated via `ACTION_NEXT_ALARM_CLOCK_CHANGED` with zero
   polling, optional weather widget slot, left rail up to 7 icons, bottom 2x5
   thumb grid, search pill) and supports `CLASSIC_GRID`, `BOTTOM_CLUSTER`, and
-  `FLOWER_ARCH` from `HomeLayoutMath`. `CategoryAppPageView` shows the six SL6
-  categories plus custom categories, All, and PIN-gated Hidden; `AppCategorizer`
-  maps `ApplicationInfo.category` ints 0..7 and offline keyword rules, with
-  user overrides winning.
+  `FLOWER_ARCH` from `HomeLayoutMath`, which reserves the bottom search-pill
+  band so the 2x5 grid and presets never overlap the pill. `CategoryAppPageView`
+  shows the six SL6 categories plus custom categories, All, and PIN-gated
+  Hidden; `AppCategorizer` maps `ApplicationInfo.category` ints 0..7 and offline
+  keyword rules, with user overrides winning and hidden keys canonicalized
+  (trim + `.Cls` to `pkg.Cls`) consistently so hidden apps never leak into
+  visible or custom buckets.
 - Widgets: `WidgetHostController` wraps `AppWidgetHost` with fixed `HOST_ID`
   0x4D4F4E4F and `AppWidgetManager`; `startListening()`/`stopListening()` are
   balanced in `onStart()`/`onStop()` inside try/catch `RuntimeException`;
   allocate/delete appWidgetIds fail closed (delete leaked IDs on cancel/fail);
-  header weather slot, Widget Page stacks, and popup widgets detach cleanly on
-  dismiss. No widget work requires `INTERNET`.
+  `LauncherConfigModels.countWidgetIdOwners`/`isWidgetIdReferencedElsewhere`
+  track AppWidget ownership across header, widget-stack occurrences, and HomeSlot
+  double-tap popup references, and `deleteWidgetIfUnreferenced` deletes an ID
+  only when its owner count reaches zero; header weather slot, Widget Page
+  stacks, and popup widgets detach cleanly on dismiss. No widget work requires
+  `INTERNET`.
 - Icons: `IconGrayscaleRenderer` implements the 3-tier frameless transparent
   pipeline (Tier 1 `ExternalIconPackLoader` via `createPackageContext(pkg, 0)`
   and never `CONTEXT_INCLUDE_CODE`; Tier 2 API 33+ `getMonochrome()` only with
-  background discarded, optical crop, `PorterDuff.Mode.SRC_IN` tint; Tier 3
-  foreground/legacy iterative non-recursive flood-fill knockout, luminance to
-  monochrome glyph, optical bounding box; `LEGACY_BOXED` explicit opt-in). It
+  background discarded, optical crop, `PorterDuff.Mode.SRC_IN` tint (Tier 2
+  only); Tier 3 foreground/legacy iterative non-recursive flood-fill knockout,
+  `convertToMonochromeGlyph` direct RGB glyph assignment, >99%-erasure fail-safe
+  restoring the frameless original, optical destination; `LEGACY_BOXED`
+  explicit opt-in). It
   renders off-main on a bounded executor (2 threads, shut down in `onDestroy`)
   with a heap-budgeted `LruCache` (2 to 8 MB, heap/24; key includes component,
   style, pack, tint, shape, px, day), never recycles cached or attached
@@ -189,7 +198,7 @@ if any `res/layout` directory or symlink exists outside `.git`/build outputs,
 or if the dependency query fails or reports forbidden artifacts. Run the Play
 safety audit default and with `--apk`/`--aab` for merged permissions; it must
 print `RESULT: PASS`. The full gate enforces a 120-test floor across twelve
-suites (183 live tests at v2.0.0 baseline) with 0 skipped, lint 0 errors /
+suites (189 live tests at v2.0.0 baseline) with 0 skipped, lint 0 errors /
 0 warnings, release APK below
 320000 bytes, and a valid release AAB. For manual Gradle runs, set
 `JAVA_HOME="$HOME/.local/opt/jdk17"` and prepend `$JAVA_HOME/bin` to `PATH`, or

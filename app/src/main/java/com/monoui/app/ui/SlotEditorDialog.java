@@ -222,11 +222,11 @@ public final class SlotEditorDialog {
     private void updateSlot(LauncherConfigModels.HomeSlot updated) {
         LauncherConfigModels.HomeSlot previous = currentSlot();
         int oldWidgetId = previous.doubleTapWidgetId;
+        persistSlot(updated);
         if (oldWidgetId >= 0 && oldWidgetId != updated.doubleTapWidgetId
                 && listener != null) {
             listener.onDeleteWidgetId(oldWidgetId);
         }
-        persistSlot(updated);
         Listener current = listener;
         dismiss();
         if (current != null) {
@@ -300,32 +300,11 @@ public final class SlotEditorDialog {
                 current.onRequestAddPopupWidget(slotId);
             }
         });
-        List<Integer> widgetIds = ownedWidgetIds();
-        for (Integer widgetId : widgetIds) {
-            final int id = widgetId;
-            addSubRow(card, "Widget #" + id, () -> updateSlot(new LauncherConfigModels.HomeSlot(
-                slotId, slot.type, slot.primaryComponent, slot.doubleTapComponent, id,
-                slot.folderId)));
-        }
         showSubCard(card);
     }
 
     private void showSubCard(LinearLayout card) {
         showSubDialog(UiFactory.createAmoledDialog(activity, wrapCard(card)));
-    }
-
-    private List<Integer> ownedWidgetIds() {
-        Set<Integer> ids = new LinkedHashSet<>();
-        int headerId = prefs.getHeaderWidgetId();
-        if (headerId >= 0) {
-            ids.add(headerId);
-        }
-        for (LauncherConfigModels.WidgetStackData stack : prefs.getWidgetStacks()) {
-            if (stack != null) {
-                ids.addAll(stack.appWidgetIds);
-            }
-        }
-        return new ArrayList<>(ids);
     }
 
     private void showFolderEditor(LauncherConfigModels.FolderData folder) {

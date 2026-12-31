@@ -584,8 +584,19 @@ public final class IconGrayscaleRenderer {
             int[] plate = IconKnockoutMath.sampleCornerPlateColor(pixels, workSize, workSize);
             if (plate != null && plate.length >= 4
                     && plate[3] >= PLATE_CONFIDENCE_THRESHOLD) {
+                // Snapshot the original glyph pixels before knockout so a false-positive
+                // plate removal can be rolled back to the frameless original.
+                int[] originalPixels = pixels.clone();
                 IconKnockoutMath.knockoutBackgroundToAlpha(pixels, workSize, workSize,
                     plate[0], plate[1], plate[2], KNOCKOUT_THRESHOLD, KNOCKOUT_FEATHER);
+                int beforeOpaque = countVisiblePixels(
+                    originalPixels, MONOCHROME_ALPHA_MIN);
+                int afterOpaque = countVisiblePixels(pixels, MONOCHROME_ALPHA_MIN);
+                if (afterOpaque == 0 || (long) afterOpaque * 100L < beforeOpaque) {
+                    // Knockout erased all or >99% of visible pixels (ring/circle/plus/bar
+                    // false positive): restore the snapshot and render it frameless.
+                    pixels = originalPixels;
+                }
             }
             boolean highContrast = style == IconRenderMath.IconVisualStyle.NOIR_GLYPH;
             IconKnockoutMath.convertToMonochromeGlyph(
@@ -828,6 +839,19 @@ public final class IconGrayscaleRenderer {
         int doubled = px * 2;
         int bounded = Math.max(MIN_WORK_SIZE_PX, doubled);
         return Math.min(MAX_WORK_SIZE_PX, bounded);
+    }
+
+    private static int countVisiblePixels(int[] pixels, int alphaMin) {
+        if (pixels == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int pixel : pixels) {
+            if (((pixel >>> 24) & 0xFF) >= alphaMin) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static boolean hasVisiblePixels(int[] pixels, int alphaMin) {

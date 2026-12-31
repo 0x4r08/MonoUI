@@ -13,7 +13,7 @@ evidence, output format, and self-healing loop before judging any change.
 
 ## Live baseline (v2.0.0)
 
-- Unit tests: 183 passing at v2.0.0 baseline with 0 skipped across twelve
+- Unit tests: 189 passing at v2.0.0 baseline with 0 skipped across twelve
   pure-JVM suites under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
@@ -95,7 +95,7 @@ gate logic):
 2. Run it and observe failure for the right reason (Red). Save the evidence.
 3. Apply the minimal root-cause fix in production code or script.
 4. Rerun the new test and the full gate to confirm Green with zero regressions.
-5. Keep the regression test permanently; the 183-test v2.0.0 baseline may only
+5. Keep the regression test permanently; the 189-test v2.0.0 baseline may only
    grow (release gate floor remains 120).
 
 - Never weaken, delete, skip, mock away, or rewrite a test expectation to make
@@ -153,7 +153,7 @@ bash -n scripts/verify_device.sh
 ```
 
 - Full gate pass criteria: exit 0; summary table shows unit tests passing at or
-  above the 120-test gate floor across twelve suites (183 live at v2.0.0
+  above the 120-test gate floor across twelve suites (189 live at v2.0.0
   baseline) with 0 skipped/failures/errors, lint 0 errors / 0 warnings,
   release APK bytes printed exactly and
   strictly below 320000, release AAB built with exact bytes and valid
@@ -217,7 +217,7 @@ planned rather than claiming live classes are absent.
    defect. Never accept the Fixer's summary alone.
 4. Repeat up to 4 rounds, then escalate unresolved blockers.
 5. Exit only on `VERDICT: PASS` with zero defects and 100% pass on the full
-   gate and `scripts/validate_skills.py`; record test count (12 suites, 183
+   gate and `scripts/validate_skills.py`; record test count (12 suites, 189
    live tests at v2.0.0 baseline, gate floor 120), lint 0/0, APK/AAB bytes,
    negative test results, `--self-test` result, and final validator output as
    evidence.

@@ -26,11 +26,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.monoui.app.core.AppCatalogFilter;
+import com.monoui.app.core.AppCategorizer;
 import com.monoui.app.core.CalcEvaluator;
 import com.monoui.app.core.IconGrayscaleRenderer;
 import com.monoui.app.core.IconRenderMath;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -232,8 +234,25 @@ public final class SearchCalcOverlayView extends FrameLayout {
 
     public void setCatalog(List<AppCatalogFilter.AppRecord> apps, Set<String> hiddenKeys) {
         this.allApps = apps != null ? new ArrayList<>(apps) : new ArrayList<>();
-        this.hiddenKeys = hiddenKeys;
+        this.hiddenKeys = copyHiddenKeys(hiddenKeys);
         updateResults();
+    }
+
+    public void setHiddenKeys(Set<String> hiddenKeys) {
+        this.hiddenKeys = copyHiddenKeys(hiddenKeys);
+        updateResults();
+    }
+
+    private static Set<String> copyHiddenKeys(Set<String> hidden) {
+        Set<String> copy = new LinkedHashSet<>();
+        if (hidden != null) {
+            for (String key : hidden) {
+                if (key != null && !key.trim().isEmpty()) {
+                    copy.add(key.trim());
+                }
+            }
+        }
+        return copy;
     }
 
     public void setAutoLaunchSingleMatch(boolean enabled) {
@@ -328,8 +347,10 @@ public final class SearchCalcOverlayView extends FrameLayout {
     }
 
     private void updateResults() {
+        List<AppCatalogFilter.AppRecord> visible =
+            AppCategorizer.visibleApps(allApps, hiddenKeys);
         List<AppCatalogFilter.AppRecord> matches =
-            AppCatalogFilter.filterByQuery(allApps, currentQuery, hiddenKeys);
+            AppCatalogFilter.filterByQuery(visible, currentQuery);
         adapter.setItems(matches);
         calcResult = CalcEvaluator.evaluate(currentQuery);
         updateCalcCard();

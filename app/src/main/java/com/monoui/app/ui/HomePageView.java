@@ -23,6 +23,7 @@ import android.widget.TextClock;
 import android.widget.TextView;
 
 import com.monoui.app.core.AppCatalogFilter;
+import com.monoui.app.core.AppCategorizer;
 import com.monoui.app.core.HomeLayoutMath;
 import com.monoui.app.core.IconGrayscaleRenderer;
 import com.monoui.app.core.IconRenderMath;
@@ -587,25 +588,7 @@ public final class HomePageView extends ViewGroup {
     }
 
     private boolean isHiddenComponent(String componentKey) {
-        if (componentKey == null) {
-            return false;
-        }
-        String key = componentKey.trim();
-        if (key.isEmpty()) {
-            return false;
-        }
-        if (hiddenKeys.contains(key)) {
-            return true;
-        }
-        int slash = key.indexOf('/');
-        if (slash > 0 && slash < key.length() - 1) {
-            String pkg = key.substring(0, slash);
-            String cls = key.substring(slash + 1);
-            if (cls.startsWith(".")) {
-                return hiddenKeys.contains(pkg + "/" + pkg + cls);
-            }
-        }
-        return false;
+        return AppCategorizer.isHiddenComponent(componentKey, hiddenKeys);
     }
 
     private LauncherConfigModels.FolderData filterFolder(
@@ -687,6 +670,8 @@ public final class HomePageView extends ViewGroup {
         List<HomeLayoutMath.SlotRect> rects = HomeLayoutMath.computeSlots(
             preset, SLOT_COUNT, widthDp, heightDp);
         int minTouch = UiFactory.dp(getContext(), UiFactory.TOUCH_TARGET_DP);
+        int reservedSearchTop = Math.max(0, height - UiFactory.dp(
+            getContext(), SEARCH_PILL_BOTTOM_DP + SEARCH_PILL_HEIGHT_DP));
         int usedCount = rects.size();
         for (int i = 0; i < SLOT_COUNT; i++) {
             SlotCell cell = slotCells[i];
@@ -729,6 +714,10 @@ public final class HomePageView extends ViewGroup {
                     top = Math.max(0f, height - minTouch);
                 }
             }
+            if (bottom > reservedSearchTop) {
+                bottom = reservedSearchTop;
+                top = Math.min(top, Math.max(0f, bottom - minTouch));
+            }
             int l = Math.round(left);
             int t = Math.round(top);
             int w = Math.max(minTouch, Math.round(right) - l);
@@ -738,6 +727,9 @@ public final class HomePageView extends ViewGroup {
             }
             if (t + h > height) {
                 t = Math.max(0, height - h);
+            }
+            if (reservedSearchTop >= minTouch && t + h > reservedSearchTop) {
+                t = Math.max(0, reservedSearchTop - h);
             }
             slotLeft[i] = l;
             slotTop[i] = t;

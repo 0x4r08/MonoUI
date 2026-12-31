@@ -75,6 +75,36 @@ public class IconKnockoutMathTest {
         return dx * dx + dy * dy > radius * radius;
     }
 
+    private static void drawFilledCircle(int[] pixels, int w, int h, int cx, int cy,
+            int radius, int color) {
+        int r2 = radius * radius;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int dx = x - cx;
+                int dy = y - cy;
+                if (dx * dx + dy * dy <= r2) {
+                    pixels[y * w + x] = color;
+                }
+            }
+        }
+    }
+
+    private static void drawRing(int[] pixels, int w, int h, int cx, int cy,
+            int outerRadius, int innerRadius, int color) {
+        int outer2 = outerRadius * outerRadius;
+        int inner2 = innerRadius * innerRadius;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int dx = x - cx;
+                int dy = y - cy;
+                int d2 = dx * dx + dy * dy;
+                if (d2 <= outer2 && d2 > inner2) {
+                    pixels[y * w + x] = color;
+                }
+            }
+        }
+    }
+
     private static int[] roundedWhitePlate(int size, int radius) {
         int[] pixels = new int[size * size];
         int far = size - 1 - radius;
@@ -134,6 +164,64 @@ public class IconKnockoutMathTest {
             alphaOf(pixels[96 * w + 4]));
         assertEquals("interior logo preserved", 255,
             alphaOf(pixels[96 * w + 96]));
+    }
+
+    @Test
+    public void framelessRingAndFilledCircleAreNotMisclassifiedAsPlate() {
+        int w = 192;
+        int h = 192;
+
+        int[] ringNear = new int[w * h];
+        drawRing(ringNear, w, h, 96, 96, 94, 82, WHITE);
+        fillRect(ringNear, w, h, 92, 92, 100, 100, WHITE);
+        assertArrayEquals("near-edge white ring", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(ringNear, w, h));
+        IconKnockoutMath.knockoutBackgroundToAlpha(ringNear, w, h, 0, 0, 0, 20, 10);
+        assertEquals(255, alphaOf(ringNear[96 * w + 96]));
+
+        int[] ringTouch = new int[w * h];
+        drawRing(ringTouch, w, h, 96, 96, 96, 84, WHITE);
+        assertArrayEquals("perimeter-touching white ring", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(ringTouch, w, h));
+
+        int[] circle90 = new int[w * h];
+        drawFilledCircle(circle90, w, h, 96, 96, 90, WHITE);
+        assertArrayEquals("radius-90 filled white circle", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(circle90, w, h));
+
+        int[] circle96 = new int[w * h];
+        drawFilledCircle(circle96, w, h, 96, 96, 96, WHITE);
+        assertArrayEquals("radius-96 filled white circle", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(circle96, w, h));
+    }
+
+    @Test
+    public void framelessPlusBarAndCornerSpeckAreNotMisclassifiedAsPlate() {
+        int w = 192;
+        int h = 192;
+
+        int[] plus = new int[w * h];
+        fillRect(plus, w, h, 72, 0, 120, h, WHITE);
+        fillRect(plus, w, h, 0, 72, w, 120, WHITE);
+        assertArrayEquals("plus sign spanning all edges", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(plus, w, h));
+
+        int[] bar = new int[w * h];
+        fillRect(bar, w, h, 0, 76, w, 116, WHITE);
+        assertArrayEquals("horizontal bar touching left/right", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(bar, w, h));
+
+        int[] speck = new int[w * h];
+        fillRect(speck, w, h, 66, 0, 126, 60, WHITE);
+        speck[0] = WHITE;
+        fillRect(speck, w, h, 88, 88, 104, 104, WHITE);
+        int[] sample = IconKnockoutMath.sampleCornerPlateColor(speck, w, h);
+        assertArrayEquals("edge bar plus single corner pixel", new int[] {0, 0, 0, 0},
+            sample);
+        IconKnockoutMath.knockoutBackgroundToAlpha(speck, w, h,
+            sample[0], sample[1], sample[2], 20, 10);
+        assertEquals("unrelated interior marker must survive", 255,
+            alphaOf(speck[96 * w + 96]));
     }
 
     @Test

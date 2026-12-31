@@ -157,12 +157,15 @@ normative math contract for the live v2.0.0 code.
   render the full drawable. Run `IconKnockoutMath.sampleCornerPlateColor`
   (confidence 0 if already transparent), and only with opaque plate detected run
   `knockoutBackgroundToAlpha` using an iterative edge-connected flood fill
-  (queue/stack, NEVER recursive DFS) with smooth feathering, then
-  `convertToMonochromeGlyph` (Rec.601 luminance preserved alpha, pure glyph RGB,
-  optional high-contrast S-curve), then `computeOpaqueBoundingBox` and
-  `computeOpticalDrawScale` (aspect-preserving, clamped 0.5..3.0, fills
-  76%-84% of slot) and draw optically centered. `LEGACY_BOXED` soft monochrome
-  plate with grayscale composite stays an explicit opt-in for dense artwork.
+  (queue/stack, NEVER recursive DFS) with smooth feathering; renderer snapshots
+  original pixels and restores the frameless original glyph if knockout leaves
+  zero or erases >99% of visible pixels (false-positive fail-safe). Then
+  `convertToMonochromeGlyph` assigns Rec.601 luminance-derived pure glyph RGB
+  directly (direct RGB glyph assignment, no tint pass; optional high-contrast
+  S-curve), then `computeOpaqueBoundingBox` and `computeOpticalDrawScale`
+  (aspect-preserving, clamped 0.5..3.0, fills 76%-84% of slot) and draw at
+  optical destination. `LEGACY_BOXED` soft monochrome plate with grayscale
+  composite stays an explicit opt-in for dense artwork.
 - Optional shape clip from `IconShape` (`FRAMELESS` unclipped transparent,
   `CIRCLE`, `SQUIRCLE`, `ROUNDED`); never draw a chunky boxed plate in default
   `FRAMELESS_AUTO`. `IconVisualStyle` values are `FRAMELESS_AUTO`,
@@ -210,7 +213,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 .agents/skills/adversarial-android-review/scripts/run_full_gate.sh
 ```
 
-- Pass criteria: 183 live tests at v2.0.0 across twelve pure-JVM suites pass
+- Pass criteria: 189 live tests at v2.0.0 across twelve pure-JVM suites pass
   with 0 skipped/failures (release gate floor at least 120), lint 0 errors /
   0 warnings, release APK strictly below
   320000 bytes (target 180000-260000 bytes; v1.3.0 reference 123998 bytes),

@@ -21,7 +21,7 @@ fallbacks, and troubleshooting.
   (`app/src/main/java/com/monoui/app/core/ApiCapabilities.java`) and
   `OemProfile` (same package) have zero Android imports and take explicit
   `sdkInt`/strings. Live tests: `ApiCapabilitiesTest` and `OemProfileTest`
-  inside the v2.0.0 twelve-suite pure-JVM baseline (183 live tests, release
+  inside the v2.0.0 twelve-suite pure-JVM baseline (189 live tests, release
   gate floor at least 120, 0 skipped).
 - `ApiCapabilities` exposes `MIN_SUPPORTED_SDK = 31`,
   `MAX_TESTED_SDK = 37`, `supportsSystemPhotoPicker`,
@@ -85,11 +85,15 @@ fallbacks, and troubleshooting.
   `requiresEdgeToEdge`/`enforcesLargeScreenResizability` for API 35/36 policies.
   Do not scatter device-model checks; `OemProfile` supplies vendor hints and
   fallbacks with a safe `GENERIC` default.
-- Native monochrome icons: API 33+ uses
+- Native monochrome icons: Tier 2 API 33+ uses
   `AdaptiveIconDrawable.getMonochrome()` only (drop `getBackground()`), optical
-  crop, and tint `#FFFFFF`/`#000000` via `PorterDuff.Mode.SRC_IN`. API 31-32 or
-  null monochrome falls back to Tier 3 foreground/legacy iterative flood-fill
-  knockout in `IconKnockoutMath`; never use recursion or bundle icon-pack assets.
+  crop/scale, and tint `#FFFFFF`/`#000000` via `PorterDuff.Mode.SRC_IN`
+  (Tier 2 only). API 31-32 or null monochrome falls back to Tier 3
+  foreground/legacy iterative flood-fill knockout in `IconKnockoutMath` with
+  `convertToMonochromeGlyph` direct RGB glyph assignment and a renderer
+  fail-safe that restores the frameless original glyph if knockout leaves zero
+  or erases >99% of visible pixels, then optical destination; never use
+  recursion or bundle icon-pack assets.
 - RenderEffect and blur: on API 31+ apply
   `view.setRenderEffect(radius > 0.5f ? RenderEffect.createBlurEffect(radius,
   radius, Shader.TileMode.CLAMP) : null)`. For real cross-window live wallpaper
@@ -176,7 +180,7 @@ fallbacks, and troubleshooting.
   HyperOS, OnePlus/OPPO/Realme, Nothing OS, and Vivo/iQOO matrix, manifest query
   justification, icon-pack theme intent queries, ordered intent fallbacks,
   blur/insets troubleshooting, and vendor behavior.
-- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (183 live tests
+- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (189 live tests
   at v2.0.0 across twelve suites, gate floor at least 120, 0 skipped) and
   `lintRelease` 0 errors / 0 warnings
   using JDK 17; release APK strictly below 320000 bytes, release AAB built;

@@ -32,6 +32,7 @@ import com.monoui.app.core.ShortcutPinHelper;
 import com.monoui.app.core.SystemSettingsNavigator;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -391,7 +392,7 @@ public final class CategoryAppPageView extends LinearLayout {
             return;
         }
         dismissActiveDialog();
-        boolean hidden = hiddenKeys.contains(app.componentKey);
+        boolean hidden = AppCategorizer.isHiddenComponent(app.componentKey, hiddenKeys);
         LinearLayout card = UiFactory.card(getContext());
         card.setBackground(UiFactory.amoledCard(getContext()));
         TextView title = UiFactory.text(
@@ -641,13 +642,51 @@ public final class CategoryAppPageView extends LinearLayout {
         trackDialog(dialog);
     }
 
+    private static Set<String> hiddenSetWithAdded(Set<String> existing, String componentKey) {
+        Set<String> updated = new LinkedHashSet<>();
+        if (existing != null) {
+            for (String key : existing) {
+                if (key == null || key.trim().isEmpty()) {
+                    continue;
+                }
+                if (AppCategorizer.isHiddenComponent(componentKey, Collections.singleton(key))) {
+                    continue;
+                }
+                updated.add(key.trim());
+            }
+        }
+        String canonical = AppCategorizer.canonicalizeComponentKey(componentKey);
+        if (canonical == null || canonical.trim().isEmpty()) {
+            canonical = componentKey != null ? componentKey.trim() : "";
+        }
+        if (!canonical.isEmpty()) {
+            updated.add(canonical.trim());
+        }
+        return updated;
+    }
+
+    private static Set<String> hiddenSetWithoutEquivalent(Set<String> existing,
+            String componentKey) {
+        Set<String> updated = new LinkedHashSet<>();
+        if (existing != null) {
+            for (String key : existing) {
+                if (key == null || key.trim().isEmpty()) {
+                    continue;
+                }
+                if (AppCategorizer.isHiddenComponent(componentKey, Collections.singleton(key))) {
+                    continue;
+                }
+                updated.add(key.trim());
+            }
+        }
+        return updated;
+    }
+
     private void hideApp(AppCatalogFilter.AppRecord app) {
         if (prefs == null) {
             return;
         }
-        Set<String> updated = new LinkedHashSet<>(prefs.getHiddenKeys());
-        updated.add(app.componentKey);
-        prefs.setHiddenKeys(updated);
+        prefs.setHiddenKeys(hiddenSetWithAdded(prefs.getHiddenKeys(), app.componentKey));
         reloadStateFromPrefs();
         Toast.makeText(getContext(), "App hidden", Toast.LENGTH_SHORT).show();
     }
@@ -656,9 +695,7 @@ public final class CategoryAppPageView extends LinearLayout {
         if (prefs == null) {
             return;
         }
-        Set<String> updated = new LinkedHashSet<>(prefs.getHiddenKeys());
-        updated.remove(app.componentKey);
-        prefs.setHiddenKeys(updated);
+        prefs.setHiddenKeys(hiddenSetWithoutEquivalent(prefs.getHiddenKeys(), app.componentKey));
         reloadStateFromPrefs();
         Toast.makeText(getContext(), "App unhidden", Toast.LENGTH_SHORT).show();
     }

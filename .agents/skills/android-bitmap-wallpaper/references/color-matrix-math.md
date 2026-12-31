@@ -415,7 +415,7 @@ primary, secondary, tertiary, dark-background flag):
   `AdaptiveIconDrawable`; when `getMonochrome()` is non-null, render it ONLY,
   discard `getBackground()` completely, measure opaque bounds, optically crop/
   scale, and tint pure `#FFFFFF` (or `#000000` on light wallpaper seeds) with
-  `PorterDuff.Mode.SRC_IN`.
+  `PorterDuff.Mode.SRC_IN` (Tier 2 only; Tier 3 uses direct RGB assignment).
 - Tier 3 (all APIs 31-37, or null Tier 2, or legacy drawable): adaptive icons
   render `getForeground()` ONLY (discard background); legacy icons render full
   drawable. `IconKnockoutMath.sampleCornerPlateColor(pixels, w, h)` samples the
@@ -428,14 +428,19 @@ primary, secondary, tertiary, dark-background flag):
   NEVER recursive DFS) removing plate pixels whose RGB Euclidean distance to the
   plate color is within threshold+featherRange, protecting interior enclosed
   details, with smooth alpha feathering (alpha 0 at threshold to original alpha
-  at threshold+featherRange). Then `convertToMonochromeGlyph(pixels, w, h,
-  glyphRgb, highContrast)` maps each alpha>0 pixel through Rec.601 luminance
-  (`0.299*r + 0.587*g + 0.114*b`) into a crisp alpha-masked glyph keeping
-  glyphRgb pure (white or black), preserving smooth source-alpha antialiasing,
-  and optionally applying an S-curve contrast threshold for noir mode.
-  `computeOpaqueBoundingBox(pixels, w, h, alphaMin)` returns
-  `[left, top, right, bottom]` of pixels with alpha >= alphaMin (full bounds if
-  empty). `computeOpticalDrawScale(contentW, contentH, targetBoxPx, userScale)`
+  at threshold+featherRange). Before knockout the renderer snapshots the
+  original glyph pixels; if knockout leaves zero visible pixels or erases >99%
+  of visible pixels (`afterOpaque == 0 || afterOpaque * 100 < beforeOpaque`,
+  e.g. ring/circle/plus/bar false positives), it restores the frameless
+  original instead of emitting a blank tile. Then
+  `convertToMonochromeGlyph(pixels, w, h, glyphRgb, highContrast)` maps each
+  alpha>0 pixel through Rec.601 luminance (`0.299*r + 0.587*g + 0.114*b`) into
+  a crisp alpha-masked glyph by direct RGB glyph assignment to glyphRgb (white
+  or black; no tint pass), preserving smooth source-alpha antialiasing, and
+  optionally applying an S-curve contrast threshold for noir mode.
+  Optical destination uses `computeOpaqueBoundingBox(pixels, w, h, alphaMin)`
+  returning `[left, top, right, bottom]` of pixels with alpha >= alphaMin (full
+  bounds if empty). `computeOpticalDrawScale(contentW, contentH, targetBoxPx, userScale)`
   computes an aspect-preserving scale clamped 0.5..3.0 so the visible glyph
   fills about 76%-84% of the icon slot, adjusted by user icon scale.
 - `LEGACY_BOXED` keeps the old soft monochrome plate look explicitly:
