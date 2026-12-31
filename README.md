@@ -105,7 +105,7 @@ python3 scripts/validate_skills.py
 
 `verify_device.sh` is device-agnostic: it prints manufacturer/model/API, asserts Android 12+ (API 31+), installs the release APK, verifies only `SET_WALLPAPER` via aapt2/dumpsys with zero forbidden permissions, cold-launches MainActivity and MonoHomeActivity with fail-closed crash/ANR/SecurityException checks, verifies Left Rail Home, App Page category tabs (including horizontal tab-strip swipes), live Search/Calculator (`2+3 = 5`), predictive back staying on Home, frameless icon pixel proof (bright glyph + local-background-matching transparent corners), Hidden Apps PIN set/verify/lockout-after-5-failures, widget add/cancel/remove, and checks that `MonoLiveWallpaperService` is resolvable. `--self-test` covers permission-dump fixtures plus API 31-37 capability tiers (Photo Picker, native monochrome, predictive back, RenderEffect blur, app category, edge-to-edge, 600dp resizability/cap).
 
-The pure-JVM test baseline is 189 tests across 12 suites (0 skipped/failures), kept above the 120-test release floor.
+The pure-JVM test baseline is 192 tests across 12 suites (0 skipped/failures), kept above the 120-test release floor.
 
 ## Play Console note
 

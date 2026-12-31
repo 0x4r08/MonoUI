@@ -25,7 +25,7 @@ permissions. Read this file first, then load the exact skill from
 - **Budgets.** Release APK must stay strictly < 320000 bytes (v1.3.0 reference
   123998 bytes; v2.0.0 target 180000-260000 bytes); `bundleRelease` must build
   `app/build/outputs/bundle/release/app-release.aab`; all twelve pure-JVM test
-  suites stay green with 0 skipped and 0 failures (189 live tests at v2.0.0
+  suites stay green with 0 skipped and 0 failures (192 live tests at v2.0.0
   baseline; gate floor >= 120); `lintRelease` stays 0 errors / 0 warnings.
 - **Version reach.** Live build is minSdk 31 (Android 12), compile/targetSdk 36,
   Java 17, versionCode 5 / versionName "2.0.0". v2.0.0 supports API 31-37
@@ -196,5 +196,5 @@ printing a compact summary with exact APK/AAB bytes. `./scripts/verify_device.sh
 or API 36 emulator, use the device-agnostic `./scripts/verify_device.sh` for
 API>=31, permission, crash, launcher pages/icons/calculator/PIN/widgets, and
 live-wallpaper checks. Baseline expected output: all twelve JVM suites passing
-(189 tests at v2.0.0 baseline) with 0 skipped, lint `0 errors / 0 warnings`,
+(192 tests at v2.0.0 baseline) with 0 skipped, lint `0 errors / 0 warnings`,
 zero runtime deps, release APK under 320000 bytes, and release AAB built.

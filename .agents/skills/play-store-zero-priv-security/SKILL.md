@@ -133,7 +133,7 @@ fail closed.
   (`app-release.aab` under the Gradle bundle output), the release APK must stay
   strictly below 320000 bytes (v2.0.0 target 180000-260000 bytes; v1.3.0
   reference 123998 bytes), `lintRelease` must report 0 errors and 0 warnings,
-  and the 189 live tests at v2.0.0 across twelve pure-JVM suites must pass
+  and the 192 live tests at v2.0.0 across twelve pure-JVM suites must pass
   with 0 skipped (release gate floor stays at 120).
 
 ## Negative proof before claiming safety

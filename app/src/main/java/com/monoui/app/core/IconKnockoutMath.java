@@ -13,10 +13,15 @@ public final class IconKnockoutMath {
     public static final float MIN_DRAW_SCALE = 0.5f;
     public static final float MAX_DRAW_SCALE = 3.0f;
     private static final float MIN_CORNER_PLATE_COVERAGE = 0.30f;
+    private static final float MIN_CORNER_PLATE_AREA_COVERAGE = 0.60f;
     private static final float MIN_PERIMETER_PLATE_COVERAGE = 0.25f;
     private static final float MIN_EDGE_BAND_PLATE_COVERAGE = 0.55f;
     private static final float MIN_AGGREGATE_EDGE_PLATE_COVERAGE = 0.50f;
     private static final float MIN_OPAQUE_AREA_PLATE_COVERAGE = 0.75f;
+    private static final float EVIDENCE_AREA_WEIGHT = 0.50f;
+    private static final float EVIDENCE_PERIMETER_WEIGHT = 0.20f;
+    private static final float EVIDENCE_CORNER_WEIGHT = 0.15f;
+    private static final float EVIDENCE_EDGE_WEIGHT = 0.15f;
     private static final int BUCKET_COUNT = 16 * 16 * 16;
 
     private IconKnockoutMath() {
@@ -111,7 +116,8 @@ public final class IconKnockoutMath {
                 }
             }
         }
-        boolean cornerPlate = cornerCoverage >= MIN_CORNER_PLATE_COVERAGE
+        boolean cornerPlate = areaCoverage >= MIN_CORNER_PLATE_AREA_COVERAGE
+            && cornerCoverage >= MIN_CORNER_PLATE_COVERAGE
             && perimeterCoverage >= MIN_PERIMETER_PLATE_COVERAGE
             && aggregateEdgeCoverage >= MIN_AGGREGATE_EDGE_PLATE_COVERAGE;
         boolean perimeterPlate = areaCoverage >= MIN_OPAQUE_AREA_PLATE_COVERAGE
@@ -140,10 +146,13 @@ public final class IconKnockoutMath {
         int g = clampChannel((int) Math.round((double) bucketG[dominantBucket] / dominantCount));
         int b = clampChannel((int) Math.round((double) bucketB[dominantBucket] / dominantCount));
         float colorConsistency = (float) dominantCount / opaqueTotal;
-        float evidence = Math.max(areaCoverage,
-            Math.min(1f, cornerCoverage + perimeterCoverage + aggregateEdgeCoverage));
+        float evidence = EVIDENCE_AREA_WEIGHT * areaCoverage
+            + EVIDENCE_PERIMETER_WEIGHT * perimeterCoverage
+            + EVIDENCE_CORNER_WEIGHT * cornerCoverage
+            + EVIDENCE_EDGE_WEIGHT * aggregateEdgeCoverage;
+        evidence = Math.max(0f, Math.min(1f, evidence));
         int confidence = (int) Math.round(100.0 * colorConsistency * evidence);
-        confidence = Math.max(1, Math.min(100, confidence));
+        confidence = Math.max(0, Math.min(100, confidence));
         return new int[] {r, g, b, confidence};
     }
 

@@ -105,6 +105,32 @@ public class IconKnockoutMathTest {
         }
     }
 
+    private static void fillRoundedRect(int[] pixels, int w, int h, int left, int top,
+            int rightExclusive, int bottomExclusive, int radius, int color) {
+        int width = rightExclusive - left;
+        int height = bottomExclusive - top;
+        int farX = width - 1 - radius;
+        int farY = height - 1 - radius;
+        for (int y = top; y < bottomExclusive; y++) {
+            for (int x = left; x < rightExclusive; x++) {
+                int lx = x - left;
+                int ly = y - top;
+                int dx = lx < radius ? radius - lx : (lx > farX ? lx - farX : 0);
+                int dy = ly < radius ? radius - ly : (ly > farY ? ly - farY : 0);
+                if (dx * dx + dy * dy <= radius * radius) {
+                    pixels[y * w + x] = color;
+                }
+            }
+        }
+    }
+
+    private static void fillRoundedOutline(int[] pixels, int w, int h, int border,
+            int outerRadius, int innerRadius, int color) {
+        fillRoundedRect(pixels, w, h, 0, 0, w, h, outerRadius, color);
+        fillRoundedRect(pixels, w, h, border, border, w - border, h - border,
+            innerRadius, 0);
+    }
+
     private static int[] roundedWhitePlate(int size, int radius) {
         int[] pixels = new int[size * size];
         int far = size - 1 - radius;
@@ -164,6 +190,79 @@ public class IconKnockoutMathTest {
             alphaOf(pixels[96 * w + 4]));
         assertEquals("interior logo preserved", 255,
             alphaOf(pixels[96 * w + 96]));
+    }
+
+    @Test
+    public void fullBleedSquareOutlineAndRoundedOutlineAreNotMisclassifiedAsPlate() {
+        int w = 192;
+        int h = 192;
+        int[] squareOutline = new int[w * h];
+        fillRect(squareOutline, w, h, 0, 0, w, 10, WHITE);
+        fillRect(squareOutline, w, h, 0, h - 10, w, h, WHITE);
+        fillRect(squareOutline, w, h, 0, 0, 10, h, WHITE);
+        fillRect(squareOutline, w, h, w - 10, 0, w, h, WHITE);
+        assertArrayEquals("10px square outline", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(squareOutline, w, h));
+
+        int[] roundedOutline = new int[w * h];
+        fillRoundedOutline(roundedOutline, w, h, 10, 30, 20, WHITE);
+        assertArrayEquals("10px rounded outline", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(roundedOutline, w, h));
+
+        int[] outlineWithGlyph = squareOutline.clone();
+        fillRect(outlineWithGlyph, w, h, 76, 76, 116, 116, RED);
+        int[] sample = IconKnockoutMath.sampleCornerPlateColor(outlineWithGlyph, w, h);
+        assertArrayEquals("outline plus enclosed colored glyph", new int[] {0, 0, 0, 0},
+            sample);
+        IconKnockoutMath.knockoutBackgroundToAlpha(outlineWithGlyph, w, h,
+            sample[0], sample[1], sample[2], 20, 10);
+        assertEquals("outline survives non-plate knockout", 255,
+            alphaOf(outlineWithGlyph[5 * w + 96]));
+        assertEquals("interior glyph survives non-plate knockout", 255,
+            alphaOf(outlineWithGlyph[96 * w + 96]));
+    }
+
+    @Test
+    public void sparseCornerAndEdgeBlocksAreNotPlate() {
+        int w = 192;
+        int h = 192;
+        int[] sparse = new int[w * h];
+        fillRect(sparse, w, h, 0, 0, 24, 24, WHITE);
+        fillRect(sparse, w, h, w - 24, 0, w, 24, WHITE);
+        fillRect(sparse, w, h, 0, h - 24, 24, h, WHITE);
+        fillRect(sparse, w, h, w - 24, h - 24, w, h, WHITE);
+        int mid = w / 2;
+        fillRect(sparse, w, h, mid - 10, 0, mid + 10, 20, WHITE);
+        fillRect(sparse, w, h, mid - 10, h - 20, mid + 10, h, WHITE);
+        fillRect(sparse, w, h, 0, mid - 10, 20, mid + 10, WHITE);
+        fillRect(sparse, w, h, w - 20, mid - 10, w, mid + 10, WHITE);
+        assertArrayEquals("sparse corner + edge blocks", new int[] {0, 0, 0, 0},
+            IconKnockoutMath.sampleCornerPlateColor(sparse, w, h));
+    }
+
+    @Test
+    public void truePlateEvidenceConfidenceIsBoundedAndNotSaturated() {
+        int w = 192;
+        int h = 192;
+        int[] largeRadius = roundedWhitePlate(w, 42);
+        fillRect(largeRadius, w, h, 72, 72, 120, 120, RED);
+        int[] largeSample = IconKnockoutMath.sampleCornerPlateColor(largeRadius, w, h);
+        assertTrue("r42 confidence >=45: " + largeSample[3], largeSample[3] >= 45);
+        assertTrue("r42 confidence <=100: " + largeSample[3], largeSample[3] <= 100);
+        assertTrue("r42 evidence must not saturate to 100: " + largeSample[3],
+            largeSample[3] < 100);
+
+        int[] rounded20 = roundedWhitePlate(w, 20);
+        int[] rounded20Sample = IconKnockoutMath.sampleCornerPlateColor(rounded20, w, h);
+        assertTrue("r20 plate confidence >=70: " + rounded20Sample[3],
+            rounded20Sample[3] >= 70 && rounded20Sample[3] <= 100);
+
+        int[] dark = new int[w * h];
+        fillRect(dark, w, h, 0, 0, w, h, DARK);
+        fillRect(dark, w, h, 76, 76, 116, 116, WHITE);
+        int[] darkSample = IconKnockoutMath.sampleCornerPlateColor(dark, w, h);
+        assertTrue("dark plate confidence >=70: " + darkSample[3],
+            darkSample[3] >= 70 && darkSample[3] <= 100);
     }
 
     @Test

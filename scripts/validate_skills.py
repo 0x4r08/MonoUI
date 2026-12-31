@@ -1043,6 +1043,15 @@ def stale_docs_guard_problems(skills_dir: Path, root: Path):
             r"\bTier\s*3\b(?:(?!\bTier\s*2\b)[\s\S]){0,400}?\bSRC_IN\b",
             re.IGNORECASE,
         ),
+        re.compile(
+            r"\bcorners?\s+(?:are\s+|is\s+)?(?:already\s+)?transparent\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\btransparent\s+corners\b[^.\n]{0,60}?\b(?:confidence\s*0|"
+            r"zero\s+confidence|return\w*\s+(?:0|zero|\{0,\s*0,\s*0,\s*0\}))\b",
+            re.IGNORECASE,
+        ),
     ]
     scan_paths = sorted(skills_dir.rglob("*.md")) + [
         root / "README.md",
@@ -1440,6 +1449,40 @@ def run_documentation_contracts(report: Report) -> None:
                 "stale docs guard accepts Tier 2 SRC_IN wording",
                 "accurate Tier 2 SRC_IN fixture rejected: "
                 + "; ".join(tier2_src_in_issues),
+            )
+        obsolete_corner_claims = [
+            "sampleCornerPlateColor returns confidence 0 when corners are already transparent.",
+            "transparent corners return confidence 0.",
+        ]
+        for index, claim in enumerate(obsolete_corner_claims):
+            rubric.write_text(clean_contract + claim + "\n", encoding="utf-8")
+            corner_issues = stale_docs_guard_problems(fake_skills, temp_root)
+            if corner_issues:
+                report.ok(
+                    f"stale docs guard rejects obsolete corner-transparent claim [{index + 1}]",
+                    "obsolete unconditional corners-transparent confidence-0 wording rejected",
+                )
+            else:
+                report.fail(
+                    f"stale docs guard rejects obsolete corner-transparent claim [{index + 1}]",
+                    "obsolete corner-transparent wording was not rejected",
+                )
+        rubric.write_text(
+            clean_contract
+            + "sampleCornerPlateColor samples corner bands, edge-midpoint bands, whole-image opaque area, and outer perimeter; large-radius rounded plates with transparent corner bands qualify via perimeter/edge fallback; truly transparent/frameless icons or inconsistent ring/outline/plus/bar/corner-sparks return {0,0,0,0}; renderer treats confidence >= 45 as plate.\n",
+            encoding="utf-8",
+        )
+        accurate_corner_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if not accurate_corner_issues:
+            report.ok(
+                "stale docs guard accepts accurate corner/plate evidence wording",
+                "edge-midpoint fallback for large-radius rounded plates accepted",
+            )
+        else:
+            report.fail(
+                "stale docs guard accepts accurate corner/plate evidence wording",
+                "accurate corner/plate evidence fixture rejected: "
+                + "; ".join(accurate_corner_issues),
             )
         rubric.write_text(clean_contract, encoding="utf-8")
 

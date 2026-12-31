@@ -10,7 +10,7 @@ is the source of truth:
 - `testImplementation`: only `junit:junit:4.13.2` and
   `org.json:json:20240303` (test JVM only; never shipped in the APK). Android
   supplies `org.json` at runtime if ever needed.
-- Live tests: 189 tests at v2.0.0 across twelve pure-JVM suites (gate floor
+- Live tests: 192 tests at v2.0.0 across twelve pure-JVM suites (gate floor
   at least 120, 0 skipped) under
   `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,

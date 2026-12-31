@@ -64,7 +64,7 @@ normative math contract for the live v2.0.0 code.
 
 ### 1. Threading and lifecycle isolation
 
-- Never decode a bitmap, run a pixel loop, render an icon tile, load a pack appfilter, or call `WallpaperManager.setBitmap()` on the UI thread.
+- Never decode a bitmap, pixel loop, render an icon tile, load a pack appfilter, or call `WallpaperManager.setBitmap()` on the UI thread.
 - Own one bounded executor per Activity/engine (single-thread decode/apply, two-thread icon renderer), shut down in `onDestroy()` with `shutdownNow()`, clear the field, and reject new work afterward; leave no queued callback touching a destroyed view.
 - Submit decode, ColorMatrix rendering, noise, live photo export, and wallpaper apply as one background job; run `WallpaperManager.setBitmap()` on that executor too.
 - Deliver results to UI only through main-thread callbacks guarded with `if (!isFinishing() && !isDestroyed()) { ... }`; the icon renderer guards callbacks with its destroyed flag and main handler.
@@ -86,9 +86,9 @@ normative math contract for the live v2.0.0 code.
 - Compute `sample` from header bounds as a power of two (1, 2, 4, 8, 16, ...):
   the smallest value keeping the capped long edge within target cap, using the
   exact algorithm in `references/color-matrix-math.md`.
-- Never call `BitmapFactory.decodeStream`, never decode a 108MP source at full
-  resolution first, and never allocate an intermediate full-size copy before
-  sampling. After decode verify software-backed, mutable (`isMutable()`), and
+- Never call `BitmapFactory.decodeStream`, decode a 108MP source full-size
+  first, or allocate a full-size intermediate copy before sampling. After
+  decode verify software-backed, mutable (`isMutable()`), and
   long edge within cap; fail closed with IOException otherwise. Live
   `WallpaperEngine` applies the 3840px safety cap, 1024px preview cap, and
   recycles/rejects HARDWARE or immutable failures.
@@ -101,7 +101,7 @@ normative math contract for the live v2.0.0 code.
 ### 4. Exact ColorMatrix recipes
 
 - Apply one exact 4x5 `ColorMatrix` from `references/color-matrix-math.md` using a `Paint` with `ColorMatrixColorFilter` or a software `Canvas` pass.
-- Use exact constants/rows: TRUE_GRAYSCALE, NOIR_HIGH_CONTRAST, OLED_DIMMED, SOFT_MATTE (matrix-unit offsets -76.5 and 20.4); do not invent ad-hoc luminance, contrast, or tint constants.
+- Use exact constants/rows: TRUE_GRAYSCALE, NOIR_HIGH_CONTRAST, OLED_DIMMED, SOFT_MATTE (matrix-unit offsets -76.5 and 20.4); do not invent ad-hoc luminance/contrast/tint constants.
 - Preserve alpha with alpha row `[0, 0, 0, 1, 0]` in all four recipes; Rec.601 luminance is `L = 0.299 * R + 0.587 * G + 0.114 * B`; match live `ColorMath` weights and clamp output channels to 0..255 on draw; icon tiles reuse the same matrix arrays through `WallpaperMath.buildGrayscaleColorMatrix`.
 
 ### 5. Geometry: phone portrait versus tablet/foldable
@@ -114,7 +114,7 @@ normative math contract for the live v2.0.0 code.
   uses a 1080x2400 fallback for invalid window bounds.
 - Center-crop invariants: `scale` is max of width/height scale factors; wider
   sources crop X, taller crop Y; use long math and clamp to source bounds.
-  Never upscale past source bounds unless portrait phone normalization requires.
+  Never upscale past source bounds except for phone portrait normalization.
 
 ### 6. Memory, recycle, and LruCache discipline
 
@@ -155,7 +155,15 @@ normative math contract for the live v2.0.0 code.
 - Tier 3 knockout (all APIs 31-37, or null Tier 2): for adaptive drawables
   render `getForeground()` ONLY (discard background); for legacy drawables
   render the full drawable. Run `IconKnockoutMath.sampleCornerPlateColor`
-  (confidence 0 if already transparent), and only with opaque plate detected run
+  (samples corner/edge-midpoint bands, whole-image opaque area, and outer
+  perimeter; corner path requires opaque area >= 60%, corner >= 30%, perimeter
+  >= 25%, aggregate edge >= 50%; perimeter/edge fallback for large-radius
+  rounded plates with transparent corner bands requires opaque area >= 75%,
+  perimeter >= 25%, all four edge bands >= 55%; confidence = round(100 *
+  colorConsistency * weighted coverage evidence), clamped 0..100, and zero for
+  transparent/frameless icons, hollow/square/rounded outlines, outline+glyph,
+  sparse corner/edge blocks, ring/circle/plus/bar/corner-speck; renderer treats
+  >= 45 as plate), and only with opaque plate detected run
   `knockoutBackgroundToAlpha` using an iterative edge-connected flood fill
   (queue/stack, NEVER recursive DFS) with smooth feathering; renderer snapshots
   original pixels and restores the frameless original glyph if knockout leaves
@@ -178,9 +186,9 @@ normative math contract for the live v2.0.0 code.
 - Guard Apply with a single in-flight job: disable button on start and use
   `AtomicBoolean.compareAndSet(false, true)` before submitting; ignore extra
   taps; re-enable/reset in `finally` after posting completion to main.
-- Never allocate an ExecutorService per tap and never leave the button disabled
-  after failure. Shortcut pinning and one-shot icon actions use equivalent
-  fail-closed handling.
+- Never allocate an ExecutorService per tap or leave the button disabled after
+  failure. Shortcut pinning and one-shot icon actions use equivalent fail-closed
+  handling.
 
 ### 9. Live wallpaper seeds, hints, and static rendering
 
@@ -213,7 +221,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 .agents/skills/adversarial-android-review/scripts/run_full_gate.sh
 ```
 
-- Pass criteria: 189 live tests at v2.0.0 across twelve pure-JVM suites pass
+- Pass criteria: 192 live tests at v2.0.0 across twelve pure-JVM suites pass
   with 0 skipped/failures (release gate floor at least 120), lint 0 errors /
   0 warnings, release APK strictly below
   320000 bytes (target 180000-260000 bytes; v1.3.0 reference 123998 bytes),

@@ -419,10 +419,25 @@ primary, secondary, tertiary, dark-background flag):
 - Tier 3 (all APIs 31-37, or null Tier 2, or legacy drawable): adaptive icons
   render `getForeground()` ONLY (discard background); legacy icons render full
   drawable. `IconKnockoutMath.sampleCornerPlateColor(pixels, w, h)` samples the
-  four corners plus edge midpoints of a band `Math.max(1, Math.min(w, h) / 14)`,
-  finds the dominant opaque cluster (alpha >= 180), returns
-  `int[]{r, g, b, confidencePercent}`, and returns confidence 0 when corners are
-  already transparent (never knock out a frameless icon). With confidence, run
+  four corner bands, four edge-midpoint bands, whole-image opaque area, and the
+  outer 1px perimeter using band `Math.max(1, Math.min(w, h) / 14)`. It returns
+  `int[]{r, g, b, confidencePercent in 0..100}` only when substantial consistent
+  plate evidence exists. The corner path requires opaque `areaCoverage >= 60%`
+  (`MIN_CORNER_PLATE_AREA_COVERAGE = 0.60`), `cornerCoverage >= 30%`,
+  `perimeterCoverage >= 25%`, and `aggregateEdgeCoverage >= 50%`. The
+  perimeter/edge-midpoint fallback is needed for large-radius rounded plates
+  (e.g. radius 42 or 60) with transparent corner bands and requires opaque
+  `areaCoverage >= 75%`, `perimeterCoverage >= 25%`, all four edge-midpoint
+  bands present, and each edge band >= 55%. Otherwise it returns
+  `{0, 0, 0, 0}` (confidence 0) when no plate evidence exists: truly
+  transparent/frameless icons, hollow/square/rounded outlines, outline plus a
+  colored glyph, sparse corner/edge blocks, and ring/circle/plus/bar/corner-speck
+  shapes are rejected. Confidence is `round(100 * colorConsistency * evidence)`
+  clamped to 0..100, where `evidence = 0.50 * areaCoverage +
+  0.20 * perimeterCoverage + 0.15 * cornerCoverage +
+  0.15 * aggregateEdgeCoverage` (weights sum to 1.0; non-saturated, never
+  inflated). The renderer treats confidence >= 45 as a plate and still applies
+  the >99% erasure fail-safe. With confidence, run
   `knockoutBackgroundToAlpha(pixels, w, h, bgR, bgG, bgB, threshold,
   featherRange)`: iterative edge-connected perimeter flood fill (queue or stack,
   NEVER recursive DFS) removing plate pixels whose RGB Euclidean distance to the

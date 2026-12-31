@@ -9,7 +9,7 @@ validator, attempt real negative tests, and require zero defects before
 
 Verified on the live repository:
 
-- Unit tests: 189 passing at v2.0.0 baseline with 0 skipped across twelve
+- Unit tests: 192 passing at v2.0.0 baseline with 0 skipped across twelve
   pure-JVM suites under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
@@ -17,7 +17,7 @@ Verified on the live repository:
   `PinCryptoTest`, and `HomeLayoutMathTest`. The historical 44-test v1.1 floor
   and 79-test v1.3.0 baseline are exceeded; all twelve suites must stay at 100
   percent with zero skipped/failures/errors. `run_full_gate.sh` enforces the
-  `BASELINE_TESTS=120` release gate floor (189 live tests at v2.0.0 baseline).
+  `BASELINE_TESTS=120` release gate floor (192 live tests at v2.0.0 baseline).
 - `lintRelease`: 0 errors / 0 warnings; report text `No issues found.` and
   empty lint XML issue list.
 - Release APK: strictly below 320000 bytes (<320000) at
@@ -239,8 +239,18 @@ Checklist:
   null monochrome falls through to Tier 3.
 - Tier 3 (API 31-37): adaptive icons use `getForeground()` only and discard
   `getBackground()`; legacy icons use full drawable. `IconKnockoutMath`:
-  `sampleCornerPlateColor` samples corner/edge band and returns confidence 0 for
-  already-transparent icons; `knockoutBackgroundToAlpha` uses iterative
+  `sampleCornerPlateColor` samples corner bands, edge-midpoint bands, whole-image
+  opaque area, and outer 1px perimeter; corner path requires opaque area >= 60%,
+  corner >= 30%, perimeter >= 25%, aggregate edge >= 50%; perimeter/edge-midpoint
+  fallback for large-radius rounded plates (radius 42/60) with transparent corner
+  bands requires opaque area >= 75%, perimeter >= 25%, all four edge bands >= 55%;
+  confidence = round(100 * colorConsistency * (0.50 * areaCoverage + 0.20 *
+  perimeterCoverage + 0.15 * cornerCoverage + 0.15 * aggregateEdgeCoverage)),
+  clamped 0..100 and non-saturated; returns {0,0,0,0} for hollow/square/rounded
+  outlines, outline+colored glyph, sparse corner/edge blocks,
+  ring/circle/plus/bar/corner speck, and truly transparent/frameless icons;
+  renderer treats >= 45 as plate and keeps the >99% erasure fail-safe.
+  `knockoutBackgroundToAlpha` uses iterative
   edge-connected flood fill (queue/stack, NEVER recursive DFS; 192x192 test
   proves no StackOverflowError), smooth feathering between threshold and
   threshold+featherRange, and preserves interior enclosed glyph details (white
@@ -533,7 +543,7 @@ Checklist:
   v1.2 statements, and removed JSON writer/Quick Settings tile/granter claims.
   It must allow negative forbidden-list mentions like "no Shizuku" and
   "`WRITE_SECURE_SETTINGS` forbidden" without false positives.
-- Skills documentation must describe live v2.0.0 accurately: 189 live tests at
+- Skills documentation must describe live v2.0.0 accurately: 192 live tests at
   v2.0.0 across twelve suites (gate floor at least 120), APK strictly below
   320000 bytes (<320000), AAB, zero
   runtime dependencies, Play-safe single permission, 3-tier frameless transparent
@@ -581,7 +591,7 @@ Checklist:
   `ColorMathTest`, `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
   `IconKnockoutMathTest`, `AppCategorizerTest`, `CalcEvaluatorTest`,
-  `PinCryptoTest`, `HomeLayoutMathTest`; total 189 live tests at v2.0.0
+  `PinCryptoTest`, `HomeLayoutMathTest`; total 192 live tests at v2.0.0
   baseline (release gate floor at least 120), above the historical 44-test
   v1.1 floor and 79-test v1.3.0 baseline.
 - Test coverage depth: `ColorMathTest` locks Rec.601 luminance rounding, hex
@@ -608,7 +618,7 @@ Checklist:
   test framework or dependency beyond JUnit 4.13.2 and test-only
   `org.json:json:20240303`; no `@Ignore` or new hiding suppressions.
 - Full gate evidence shows passing test count at or above the 120-test gate
-  floor (189 live at v2.0.0 baseline) with 0 skipped,
+  floor (192 live at v2.0.0 baseline) with 0 skipped,
   0 failures, 0 errors, lint 0 errors / 0 warnings, zero forbidden deps, exact
   APK bytes strictly below 320000 (<320000), AAB bytes/structure valid, Play
   safety audit PASS with APK/AAB, device script syntax PASS, and
@@ -639,7 +649,7 @@ Checklist:
    rounds as needed, then escalate unresolved blockers.
 5. Exit only with `VERDICT: PASS`, zero defects, all trigger cases and
    validator checks passing, valid symlinks, and recorded baseline evidence:
-   189 live tests across twelve suites at v2.0.0 baseline (gate floor at least
+   192 live tests across twelve suites at v2.0.0 baseline (gate floor at least
    120) with 0 skipped, lint 0/0, release
    APK strictly below 320000 bytes (<320000), AAB built and valid, zero runtime
    dependencies, clean Play safety audit, and clean `verify_device.sh
