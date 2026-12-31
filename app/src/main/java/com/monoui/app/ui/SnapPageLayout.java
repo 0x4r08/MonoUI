@@ -23,6 +23,10 @@ public final class SnapPageLayout extends ViewGroup {
         void onPageChanged(HomeLayoutMath.PageId pageId, int index);
     }
 
+    /** Marker for descendants that own horizontal drag gestures (e.g., widget stack cards). */
+    public interface HorizontalGestureTarget {
+    }
+
     private static final int INVALID_POINTER = -1;
     private static final float EDGE_RESISTANCE = 0.35f;
     private static final int SCROLL_DURATION_MIN_MS = 150;
@@ -334,7 +338,8 @@ public final class SnapPageLayout extends ViewGroup {
                     || childX > child.getWidth() || childY > child.getHeight()) {
                 continue;
             }
-            if (child instanceof HorizontalScrollView
+            if (child instanceof HorizontalGestureTarget
+                    || child instanceof HorizontalScrollView
                     || child.canScrollHorizontally(1)
                     || child.canScrollHorizontally(-1)) {
                 return true;

@@ -7,6 +7,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -49,6 +50,10 @@ public final class PinLockDialog {
 
     public static Dialog showSetPinDialog(Activity activity, MonoPreferences prefs,
             OnPinResultListener listener) {
+        if (prefs != null && prefs.isPinSet()) {
+            // Never overwrite an existing PIN without verifying the current one first.
+            return showChangePinDialog(activity, prefs, listener);
+        }
         LinearLayout card = buildCard(activity, "Set Hidden Apps PIN",
             "Choose a 4-8 digit PIN");
         TextView error = buildError(activity);
@@ -66,10 +71,21 @@ public final class PinLockDialog {
 
         Dialog dialog = UiFactory.createAmoledDialog(activity, card);
         dialog.setCanceledOnTouchOutside(true);
+        final boolean[] cancelNotified = {false};
+        installDismissCleanup(activity, dialog, cancelNotified,
+            () -> {
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }, first, confirm);
         cancel.setOnClickListener(view -> {
-            clearFields(first, confirm);
+            if (!cancelNotified[0]) {
+                cancelNotified[0] = true;
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }
             dialog.dismiss();
-            notifyCancel(listener);
         });
         submit.setOnClickListener(view -> {
             String pin = readText(first);
@@ -91,7 +107,8 @@ public final class PinLockDialog {
                 error.setText(pinLengthMessage());
                 return;
             }
-            clearFields(first, confirm);
+            cancelNotified[0] = true;
+            clearFieldsAndFocus(activity, first, confirm);
             dialog.dismiss();
             notifySuccess(listener, activity);
         });
@@ -116,13 +133,24 @@ public final class PinLockDialog {
         PinCrypto.LockoutState state = loadLockoutState(prefs);
         Dialog dialog = UiFactory.createAmoledDialog(activity, card);
         dialog.setCanceledOnTouchOutside(true);
+        final boolean[] cancelNotified = {false};
+        installDismissCleanup(activity, dialog, cancelNotified,
+            () -> {
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }, field);
         if (state.isLockedOut(System.currentTimeMillis())) {
             error.setText(lockoutMessage(state.remainingLockoutMs(System.currentTimeMillis())));
         }
         cancel.setOnClickListener(view -> {
-            clearFields(field);
+            if (!cancelNotified[0]) {
+                cancelNotified[0] = true;
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }
             dialog.dismiss();
-            notifyCancel(listener);
         });
         verify.setOnClickListener(view -> {
             long now = System.currentTimeMillis();
@@ -136,9 +164,10 @@ public final class PinLockDialog {
                 return;
             }
             if (PinCrypto.verifyPin(pin, prefs.getPinHash())) {
+                cancelNotified[0] = true;
                 state.recordSuccess();
                 persistLockoutState(prefs, state);
-                clearFields(field);
+                clearFieldsAndFocus(activity, field);
                 dialog.dismiss();
                 if (isActivityAlive(activity) && listener != null) {
                     listener.onVerified();
@@ -176,13 +205,24 @@ public final class PinLockDialog {
         PinCrypto.LockoutState state = loadLockoutState(prefs);
         Dialog dialog = UiFactory.createAmoledDialog(activity, card);
         dialog.setCanceledOnTouchOutside(true);
+        final boolean[] cancelNotified = {false};
+        installDismissCleanup(activity, dialog, cancelNotified,
+            () -> {
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }, current, next, confirm);
         if (state.isLockedOut(System.currentTimeMillis())) {
             error.setText(lockoutMessage(state.remainingLockoutMs(System.currentTimeMillis())));
         }
         cancel.setOnClickListener(view -> {
-            clearFields(current, next, confirm);
+            if (!cancelNotified[0]) {
+                cancelNotified[0] = true;
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }
             dialog.dismiss();
-            notifyCancel(listener);
         });
         submit.setOnClickListener(view -> {
             long now = System.currentTimeMillis();
@@ -218,9 +258,10 @@ public final class PinLockDialog {
                 error.setText(pinLengthMessage());
                 return;
             }
+            cancelNotified[0] = true;
             state.recordSuccess();
             persistLockoutState(prefs, state);
-            clearFields(current, next, confirm);
+            clearFieldsAndFocus(activity, current, next, confirm);
             dialog.dismiss();
             notifySuccess(listener, activity);
         });
@@ -246,13 +287,24 @@ public final class PinLockDialog {
         PinCrypto.LockoutState state = loadLockoutState(prefs);
         Dialog dialog = UiFactory.createAmoledDialog(activity, card);
         dialog.setCanceledOnTouchOutside(true);
+        final boolean[] cancelNotified = {false};
+        installDismissCleanup(activity, dialog, cancelNotified,
+            () -> {
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }, field);
         if (state.isLockedOut(System.currentTimeMillis())) {
             error.setText(lockoutMessage(state.remainingLockoutMs(System.currentTimeMillis())));
         }
         cancel.setOnClickListener(view -> {
-            clearFields(field);
+            if (!cancelNotified[0]) {
+                cancelNotified[0] = true;
+                if (isActivityAlive(activity)) {
+                    notifyCancel(listener);
+                }
+            }
             dialog.dismiss();
-            notifyCancel(listener);
         });
         clear.setOnClickListener(view -> {
             long now = System.currentTimeMillis();
@@ -272,10 +324,11 @@ public final class PinLockDialog {
                 clearFields(field);
                 return;
             }
+            cancelNotified[0] = true;
             state.recordSuccess();
             prefs.setPinHash("");
             persistLockoutState(prefs, state);
-            clearFields(field);
+            clearFieldsAndFocus(activity, field);
             dialog.dismiss();
             notifySuccess(listener, activity);
         });
@@ -419,6 +472,48 @@ public final class PinLockDialog {
                 field.setText("");
             }
         }
+    }
+
+    private static void clearFieldsAndFocus(Activity activity, EditText... fields) {
+        InputMethodManager imm = activity != null
+            ? activity.getSystemService(InputMethodManager.class) : null;
+        View tokenView = activity != null ? activity.getCurrentFocus() : null;
+        if (tokenView == null && fields != null) {
+            for (EditText field : fields) {
+                if (field != null) {
+                    tokenView = field;
+                    break;
+                }
+            }
+        }
+        if (fields != null) {
+            for (EditText field : fields) {
+                if (field != null) {
+                    field.setText("");
+                    field.clearFocus();
+                }
+            }
+        }
+        if (imm != null && tokenView != null && tokenView.getWindowToken() != null) {
+            try {
+                imm.hideSoftInputFromWindow(tokenView.getWindowToken(), 0);
+            } catch (RuntimeException ignored) {
+                // Window already detached; fields are still cleared.
+            }
+        }
+    }
+
+    private static void installDismissCleanup(Activity activity, Dialog dialog,
+            boolean[] cancelNotified, Runnable cancelAction, EditText... fields) {
+        dialog.setOnDismissListener(d -> {
+            clearFieldsAndFocus(activity, fields);
+            if (!cancelNotified[0]) {
+                cancelNotified[0] = true;
+                if (cancelAction != null) {
+                    cancelAction.run();
+                }
+            }
+        });
     }
 
     private static boolean isActivityAlive(Activity activity) {

@@ -119,9 +119,12 @@ it prints the device manufacturer/model/API and asserts API >= 31, verifies
 only install-time `SET_WALLPAPER` permission and forbidden-permission absence,
 confirms there is no Shizuku and no ADB permission grants, cold launches
 `MainActivity` and `MonoHomeActivity`, verifies the live wallpaper service is
-resolvable, runs fail-closed logcat crash/ANR/SecurityException checks, and
-prints the on-device checklist. Its `--self-test` mode runs offline
-permission-dump and API fixtures without a device.
+resolvable, checks Left Rail Home, App Page tabs, live Search+Calculator,
+predictive back, frameless icon corner pixels, Hidden Apps PIN
+set/unlock/lockout-after-5-failures, and widget add-cancel-add-remove, runs
+fail-closed logcat crash/ANR/SecurityException checks, and prints the on-device
+checklist. Its `--self-test` mode runs offline permission-dump and v2
+capability-tier API fixtures without a device.
 
 ## Mandatory rules
 

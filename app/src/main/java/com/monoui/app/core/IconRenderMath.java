@@ -140,6 +140,36 @@ public final class IconRenderMath {
     }
 
     /**
+     * Returns aspect-preserving destination dimensions {dstW, dstH} fitting within
+     * a targetBoxPx square. At least one dimension equals targetBoxPx (clamped to
+     * targetBoxPx), each valid dimension is >=1, and non-positive content/target
+     * inputs degrade safely to {0,0}.
+     */
+    public static int[] computeOpticalDestinationSize(int contentW, int contentH,
+            int targetBoxPx) {
+        if (contentW <= 0 || contentH <= 0 || targetBoxPx <= 0) {
+            return new int[] {0, 0};
+        }
+        int maxContent = Math.max(contentW, contentH);
+        double scale = (double) targetBoxPx / (double) maxContent;
+        int dstW = clampDestinationDimension(
+            (int) Math.round(contentW * scale), targetBoxPx);
+        int dstH = clampDestinationDimension(
+            (int) Math.round(contentH * scale), targetBoxPx);
+        return new int[] {dstW, dstH};
+    }
+
+    private static int clampDestinationDimension(int value, int targetBoxPx) {
+        if (value < 1) {
+            return 1;
+        }
+        if (value > targetBoxPx) {
+            return targetBoxPx;
+        }
+        return value;
+    }
+
+    /**
      * Returns the icon bitmap edge in pixels for a density, clamped to [48, 192].
      * Non-positive or non-finite inputs are rejected fail-closed.
      */

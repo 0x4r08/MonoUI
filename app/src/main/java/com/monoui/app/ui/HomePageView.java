@@ -111,6 +111,7 @@ public final class HomePageView extends ViewGroup {
 
     private Map<String, AppCatalogFilter.AppRecord> appByKey = new HashMap<>();
     private Set<String> installedKeys = new HashSet<>();
+    private Set<String> hiddenKeys = new HashSet<>();
     private HomeLayoutMath.HomeLayoutPreset preset = HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL;
     private IconGrayscaleRenderer renderer;
     private IconRenderMath.IconVisualStyle iconStyle = IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
@@ -293,6 +294,22 @@ public final class HomePageView extends ViewGroup {
         refreshAlarmLine();
         applyTintColors();
         reloadIcons();
+    }
+
+    /**
+     * Hidden apps stay persisted in home slots/folders but are suppressed from
+     * Home rendering, folder counts, and direct component launches until unhidden.
+     */
+    public void setHiddenKeys(Set<String> hidden) {
+        Set<String> copy = new HashSet<>();
+        if (hidden != null) {
+            for (String key : hidden) {
+                if (key != null && !key.trim().isEmpty()) {
+                    copy.add(key.trim());
+                }
+            }
+        }
+        hiddenKeys = copy;
     }
 
     public void setData(List<LauncherConfigModels.HomeSlot> slots,
@@ -543,20 +560,23 @@ public final class HomePageView extends ViewGroup {
             }
         } else if (slot.type == LauncherConfigModels.SlotType.FOLDER) {
             LauncherConfigModels.FolderData folder = folderById.get(slot.folderId);
-            String name = folder != null && !folder.name.trim().isEmpty()
-                ? folder.name : "Folder";
-            cell.setContentDescription("Folder " + name);
-            cell.textView.setVisibility(VISIBLE);
-            if (iconStyle == IconRenderMath.IconVisualStyle.TEXT_ONLY) {
-                cell.textView.setText(name);
-                cell.textView.setTextSize(
-                    TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(getContext(), SLOT_TEXT_SP));
-            } else {
-                cell.textView.setText("\u25a6");
-                cell.textView.setTextSize(
-                    TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(getContext(), SLOT_GLYPH_SP));
+            LauncherConfigModels.FolderData visibleFolder = filterFolder(folder);
+            if (visibleFolder != null && !visibleFolder.componentKeys.isEmpty()) {
+                String name = visibleFolder.name != null && !visibleFolder.name.trim().isEmpty()
+                    ? visibleFolder.name : "Folder";
+                cell.setContentDescription("Folder " + name);
+                cell.textView.setVisibility(VISIBLE);
+                if (iconStyle == IconRenderMath.IconVisualStyle.TEXT_ONLY) {
+                    cell.textView.setText(name);
+                    cell.textView.setTextSize(
+                        TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(getContext(), SLOT_TEXT_SP));
+                } else {
+                    cell.textView.setText("\u25a6");
+                    cell.textView.setTextSize(
+                        TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(getContext(), SLOT_GLYPH_SP));
+                }
+                return;
             }
-            return;
         }
         if (editMode) {
             cell.textView.setVisibility(VISIBLE);
@@ -566,13 +586,52 @@ public final class HomePageView extends ViewGroup {
         }
     }
 
+    private boolean isHiddenComponent(String componentKey) {
+        if (componentKey == null) {
+            return false;
+        }
+        String key = componentKey.trim();
+        if (key.isEmpty()) {
+            return false;
+        }
+        if (hiddenKeys.contains(key)) {
+            return true;
+        }
+        int slash = key.indexOf('/');
+        if (slash > 0 && slash < key.length() - 1) {
+            String pkg = key.substring(0, slash);
+            String cls = key.substring(slash + 1);
+            if (cls.startsWith(".")) {
+                return hiddenKeys.contains(pkg + "/" + pkg + cls);
+            }
+        }
+        return false;
+    }
+
+    private LauncherConfigModels.FolderData filterFolder(
+            LauncherConfigModels.FolderData folder) {
+        if (folder == null) {
+            return null;
+        }
+        List<String> visible = new ArrayList<>();
+        for (String key : folder.componentKeys) {
+            if (key != null && !key.trim().isEmpty() && !isHiddenComponent(key)) {
+                visible.add(key);
+            }
+        }
+        return new LauncherConfigModels.FolderData(folder.folderId, folder.name, visible);
+    }
+
     private AppCatalogFilter.AppRecord resolveSlotApp(String componentKey) {
         if (componentKey == null || componentKey.isEmpty()) {
             return null;
         }
+        if (isHiddenComponent(componentKey)) {
+            return null;
+        }
         AppCatalogFilter.AppRecord direct = appByKey.get(componentKey);
         if (direct != null) {
-            return direct;
+            return isHiddenComponent(direct.componentKey) ? null : direct;
         }
         int slash = componentKey.indexOf('/');
         if (slash <= 0 || slash >= componentKey.length() - 1) {
@@ -589,7 +648,8 @@ public final class HomePageView extends ViewGroup {
         if (pkg.isEmpty() || cls.isEmpty()) {
             return null;
         }
-        return new AppCatalogFilter.AppRecord(pkg, cls, cls);
+        AppCatalogFilter.AppRecord fallback = new AppCatalogFilter.AppRecord(pkg, cls, cls);
+        return isHiddenComponent(fallback.componentKey) ? null : fallback;
     }
 
     private void loadSlotIcon(SlotCell cell, AppCatalogFilter.AppRecord app) {
@@ -1119,10 +1179,11 @@ public final class HomePageView extends ViewGroup {
             return;
         }
         if (slot.type == LauncherConfigModels.SlotType.APP) {
+            // Activity enforces hidden-key isolation and shows the "App is hidden" notice.
             callbacks.onLaunchComponent(slot.primaryComponent);
         } else if (slot.type == LauncherConfigModels.SlotType.FOLDER) {
-            LauncherConfigModels.FolderData folder = folderById.get(slot.folderId);
-            if (folder != null) {
+            LauncherConfigModels.FolderData folder = filterFolder(folderById.get(slot.folderId));
+            if (folder != null && !folder.componentKeys.isEmpty()) {
                 callbacks.onOpenFolder(folder, folder.name);
             }
         }
@@ -1136,9 +1197,22 @@ public final class HomePageView extends ViewGroup {
         if (slot == null) {
             return;
         }
+        if (slot.type == LauncherConfigModels.SlotType.APP
+                && isHiddenComponent(slot.primaryComponent)) {
+            // Route hidden taps through Activity so isolation holds and a notice appears.
+            callbacks.onLaunchComponent(slot.primaryComponent);
+            return;
+        }
+        if (slot.type == LauncherConfigModels.SlotType.FOLDER) {
+            LauncherConfigModels.FolderData folder = filterFolder(folderById.get(slot.folderId));
+            if (folder == null || folder.componentKeys.isEmpty()) {
+                return;
+            }
+        }
         if (slot.doubleTapWidgetId >= 0) {
             callbacks.onPopupWidget(slot.doubleTapWidgetId);
         } else if (!slot.doubleTapComponent.isEmpty()) {
+            // Hidden secondary components are refused with the same Activity notice.
             callbacks.onLaunchComponent(slot.doubleTapComponent);
         }
     }

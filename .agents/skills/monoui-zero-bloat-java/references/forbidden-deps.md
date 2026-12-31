@@ -10,7 +10,8 @@ is the source of truth:
 - `testImplementation`: only `junit:junit:4.13.2` and
   `org.json:json:20240303` (test JVM only; never shipped in the APK). Android
   supplies `org.json` at runtime if ever needed.
-- Live tests: at least 120 tests across twelve pure-JVM suites under
+- Live tests: 183 tests at v2.0.0 across twelve pure-JVM suites (gate floor
+  at least 120, 0 skipped) under
   `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
@@ -60,7 +61,7 @@ is the source of truth:
   color seeds, hint bitmask, and scrim clamp; `IconRenderMath` owns icon sizes,
   cache budget, FNV-1a shortcut ids, badge foreground, styles, shapes, and
   fallback initials; `AppCatalogFilter` owns alphabetical sort, search, bucket
-  headers, favorites cap 6, and normalization; `AppFilterParser`,
+  headers, and normalization; `AppFilterParser`,
   `IconKnockoutMath`, `AppCategorizer`, `CalcEvaluator`, `PinCrypto`,
   `HomeLayoutMath`, and `LauncherConfigModels` own XML parsing, knockout math,
   categories, calculator evaluation, PIN hashing/backoff, layout geometry, and

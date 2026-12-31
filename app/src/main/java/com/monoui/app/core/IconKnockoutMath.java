@@ -12,6 +12,7 @@ public final class IconKnockoutMath {
     public static final float BASE_FILL_FRACTION = 0.80f;
     public static final float MIN_DRAW_SCALE = 0.5f;
     public static final float MAX_DRAW_SCALE = 3.0f;
+    private static final int MIN_EDGE_OPAQUE_PERCENT = 45;
     private static final int BUCKET_COUNT = 16 * 16 * 16;
 
     private IconKnockoutMath() {
@@ -20,8 +21,10 @@ public final class IconKnockoutMath {
     /**
      * Samples the four corner bands plus the four edge-midpoint bands (band
      * thickness max(1, min(w,h)/14)) and returns the dominant opaque (alpha >= 180)
-     * color cluster as {r, g, b, confidencePercent in 0..100}. Returns
-     * {0,0,0,0} when corners are transparent / no opaque corner coverage exists.
+     * color cluster as {r, g, b, confidencePercent in 0..100}. When corner bands
+     * are fully transparent (large-radius rounded plates), opaque edge-midpoint
+     * coverage >=45% acts as the plate fallback; truly transparent frameless icons
+     * or glyphs with only a tiny perimeter touch return {0,0,0,0}.
      */
     public static int[] sampleCornerPlateColor(int[] pixels, int w, int h) {
         if (pixels == null || w <= 0 || h <= 0 || (long) w * h > pixels.length) {
@@ -33,7 +36,8 @@ public final class IconKnockoutMath {
         long[] bucketG = new long[BUCKET_COUNT];
         long[] bucketB = new long[BUCKET_COUNT];
         int[] bucketN = new int[BUCKET_COUNT];
-        int[] counters = new int[3];
+        // counters: 0 cornerTotal, 1 cornerOpaque, 2 edgeTotal, 3 edgeOpaque, 4 opaqueTotal
+        int[] counters = new int[5];
         scanRegion(pixels, w, h, 0, 0, band, band, true, bucketR, bucketG, bucketB, bucketN,
             counters);
         scanRegion(pixels, w, h, w - band, 0, w, band, true,
@@ -44,7 +48,6 @@ public final class IconKnockoutMath {
             bucketR, bucketG, bucketB, bucketN, counters);
         int cornerTotal = counters[0];
         int cornerOpaque = counters[1];
-        int opaqueTotal = counters[2];
 
         int midX = Math.max(0, (w - band) / 2);
         int midRight = Math.min(w, midX + band);
@@ -58,11 +61,25 @@ public final class IconKnockoutMath {
             bucketR, bucketG, bucketB, bucketN, counters);
         scanRegion(pixels, w, h, w - band, midY, w, midBottom, false,
             bucketR, bucketG, bucketB, bucketN, counters);
-        opaqueTotal = counters[2];
+        int edgeTotal = counters[2];
+        int edgeOpaque = counters[3];
+        int opaqueTotal = counters[4];
 
-        if (cornerTotal <= 0 || cornerOpaque <= 0 || opaqueTotal <= 0) {
+        if (opaqueTotal <= 0) {
             return new int[] {0, 0, 0, 0};
         }
+        boolean edgeFallback = false;
+        if (cornerOpaque <= 0) {
+            if (cornerTotal <= 0 || edgeTotal <= 0 || edgeOpaque <= 0) {
+                return new int[] {0, 0, 0, 0};
+            }
+            if ((long) edgeOpaque * 100L
+                    < (long) edgeTotal * (long) MIN_EDGE_OPAQUE_PERCENT) {
+                return new int[] {0, 0, 0, 0};
+            }
+            edgeFallback = true;
+        }
+
         int dominantBucket = -1;
         int dominantCount = 0;
         for (int i = 0; i < BUCKET_COUNT; i++) {
@@ -79,6 +96,9 @@ public final class IconKnockoutMath {
         int b = clampChannel((int) Math.round((double) bucketB[dominantBucket] / dominantCount));
         int confidence = (int) Math.round(100.0 * dominantCount / opaqueTotal);
         confidence = Math.max(0, Math.min(100, confidence));
+        if (edgeFallback && confidence < MIN_EDGE_OPAQUE_PERCENT) {
+            confidence = MIN_EDGE_OPAQUE_PERCENT;
+        }
         if (confidence == 0) {
             confidence = 1;
         }
@@ -96,13 +116,17 @@ public final class IconKnockoutMath {
             for (int x = startX; x < endX; x++) {
                 if (corner) {
                     counters[0]++;
+                } else {
+                    counters[2]++;
                 }
                 int p = pixels[y * w + x];
                 if (((p >>> 24) & 0xFF) >= OPAQUE_ALPHA_MIN) {
                     if (corner) {
                         counters[1]++;
+                    } else {
+                        counters[3]++;
                     }
-                    counters[2]++;
+                    counters[4]++;
                     addBucket(p, bucketR, bucketG, bucketB, bucketN);
                 }
             }

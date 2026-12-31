@@ -16,11 +16,12 @@ java -version                # must report 17.x
 ./gradlew testDebugUnitTest lintRelease assembleRelease bundleRelease
 ```
 
-Expected v2.0.0 baseline: at least 120 unit tests pass across twelve pure-JVM
-suites with 0 skipped (historical 44-test v1.1 and 79-test v1.3.0 floors
-exceeded), lint report has 0 errors and 0 warnings, the release APK is strictly
-below 320000 bytes (target 180000-260000 bytes), and `bundleRelease` produces
-the release AAB under `app/build/outputs/bundle/release/app-release.aab`.
+Expected v2.0.0 baseline: 183 unit tests pass across twelve pure-JVM suites
+with 0 skipped (release gate floor at least 120; historical 44-test v1.1 and
+79-test v1.3.0 baselines exceeded), lint report has 0 errors and 0 warnings,
+the release APK is strictly below 320000 bytes (target 180000-260000 bytes),
+and `bundleRelease` produces the release AAB under
+`app/build/outputs/bundle/release/app-release.aab`.
 
 Install the release APK on a device with:
 
@@ -69,8 +70,9 @@ adb shell rm -f /sdcard/monoui-window.xml
 finds nodes by text/resource-id/class and emits `input tap` / `input text`.
 MonoUI has no XML resource layouts, so most nodes expose `text` and `class`
 rather than `resource-id`. Prefer visible text discovered from the dump (for
-example `B&W HOME LAUNCHER & TOOLS`, `ICON STYLE`, `Light Mono`, `Dark Plate`,
-`Noir Contrast`, `Text Only`, `B&W WALLPAPER STUDIO`, or settings actions)
+example `B&W HOME LAUNCHER & TOOLS`, `ICON STYLE`, `Frameless B&W`, `Icon Pack`,
+`Noir Glyph`, `Soft Plate`, `Text Only`, `B&W WALLPAPER STUDIO`, or settings
+actions)
 rather than hardcoding stale v1.2 labels such as `Open Icon Style`.
 
 ## 5. Foldable and tablet layout checks
@@ -131,10 +133,12 @@ The repository's device-agnostic `scripts/verify_device.sh` prints device
 manufacturer/model/API (asserts API >= 31), verifies only install-time
 `SET_WALLPAPER` and forbidden-permission absence, cold launches `MainActivity`
 and `MonoHomeActivity`, confirms the live wallpaper service is resolvable, and
-checks v2.0 pages/icons/calculator/PIN/widgets; it runs fail-closed crash/ANR/
+verifies Left Rail Home, App Page tabs, live Search+Calculator, predictive back,
+frameless icon corner pixels, Hidden Apps PIN set/unlock/lockout after 5
+failures, and widget add-cancel-add-remove; it runs fail-closed crash/ANR/
 SecurityException checks and prints the on-device checklist.
-`scripts/verify_device.sh --self-test` runs offline permission-dump and API
-fixtures without a device.
+`scripts/verify_device.sh --self-test` runs offline permission-dump fixtures
+and v2 capability-tier API fixtures without a device.
 
 ## 7. Cleanup checklist
 

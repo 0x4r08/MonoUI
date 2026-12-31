@@ -229,6 +229,7 @@ public final class AppCatalog {
         }
         List<AppCatalogFilter.AppRecord> records = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        boolean categorySupported = ApiCapabilities.supportsAppCategory(Build.VERSION.SDK_INT);
         if (resolved != null) {
             for (ResolveInfo info : resolved) {
                 if (info == null || info.activityInfo == null) {
@@ -251,7 +252,7 @@ public final class AppCatalog {
                     loadedLabel = null;
                 }
                 String label = loadedLabel != null ? loadedLabel.toString() : cls;
-                int category = activity.applicationInfo != null
+                int category = categorySupported && activity.applicationInfo != null
                     ? activity.applicationInfo.category : -1;
                 records.add(new AppCatalogFilter.AppRecord(pkg, cls, label, category));
             }

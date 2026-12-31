@@ -2,6 +2,7 @@ package com.monoui.app.core;
 
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
+import android.os.Build;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -10,8 +11,9 @@ import java.util.function.Consumer;
 
 /**
  * API 31+ backdrop blur helper: RenderEffect view blur and cross-window
- * wallpaper blur guarded by WindowManager.isCrossWindowBlurEnabled(). All calls
- * are clamped and fail closed for devices or GPU drivers without blur support.
+ * wallpaper blur guarded by ApiCapabilities.supportsRenderEffectBlur and
+ * WindowManager.isCrossWindowBlurEnabled(). All calls are clamped and fail
+ * closed for devices or GPU drivers without blur support.
  */
 public final class WallpaperBlurHelper {
 
@@ -22,9 +24,13 @@ public final class WallpaperBlurHelper {
     private WallpaperBlurHelper() {
     }
 
+    private static boolean isBlurSupported() {
+        return ApiCapabilities.supportsRenderEffectBlur(Build.VERSION.SDK_INT);
+    }
+
     /** Applies or clears a RenderEffect blur on a view, clamping the radius to [0, 32]. */
     public static void applyViewBlur(View view, float radiusPx) {
-        if (view == null) {
+        if (view == null || !isBlurSupported()) {
             return;
         }
         float radius = clampRadius(radiusPx);
@@ -39,7 +45,7 @@ public final class WallpaperBlurHelper {
 
     /** Removes any RenderEffect blur from the view. */
     public static void clearViewBlur(View view) {
-        if (view == null) {
+        if (view == null || !isBlurSupported()) {
             return;
         }
         try {
@@ -51,7 +57,7 @@ public final class WallpaperBlurHelper {
 
     /** Returns whether cross-window (live wallpaper) blur is enabled by the system. */
     public static boolean isCrossWindowBlurEnabled(WindowManager windowManager) {
-        if (windowManager == null) {
+        if (windowManager == null || !isBlurSupported()) {
             return false;
         }
         try {
@@ -67,7 +73,7 @@ public final class WallpaperBlurHelper {
      */
     public static void applyWindowBlur(Window window, WindowManager windowManager,
             float radiusPx) {
-        if (window == null) {
+        if (window == null || !isBlurSupported()) {
             return;
         }
         float radius = clampRadius(radiusPx);
@@ -92,7 +98,7 @@ public final class WallpaperBlurHelper {
      */
     public static Consumer<Boolean> addCrossWindowBlurListener(WindowManager windowManager,
             Runnable onChanged) {
-        if (windowManager == null || onChanged == null) {
+        if (windowManager == null || onChanged == null || !isBlurSupported()) {
             return null;
         }
         Consumer<Boolean> listener = enabled -> {
@@ -113,7 +119,7 @@ public final class WallpaperBlurHelper {
     /** Removes a previously registered cross-window blur listener fail-closed. */
     public static void removeCrossWindowBlurListener(WindowManager windowManager,
             Consumer<Boolean> listener) {
-        if (windowManager == null || listener == null) {
+        if (windowManager == null || listener == null || !isBlurSupported()) {
             return;
         }
         try {

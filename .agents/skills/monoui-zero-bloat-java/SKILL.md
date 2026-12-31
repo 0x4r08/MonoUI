@@ -44,8 +44,9 @@ loader, JSON library, ViewPager2, or XML layout; run
   requests immediately and propose the Framework replacement in
   `references/forbidden-deps.md`; do not make a partial dependency edit or
   suppress lint.
-- Keep JVM tests green: at least 120 live tests across twelve pure-JVM suites
-  under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
+- Keep JVM tests green: 183 live tests at v2.0.0 across twelve pure-JVM suites
+  (release gate floor at least 120, 0 skipped) under
+  `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
   `IconKnockoutMathTest`, `AppCategorizerTest`, `CalcEvaluatorTest`,
@@ -187,8 +188,9 @@ PNG/JPG/JPEG/WebP entries, `kotlin/`, `.kotlin_module`, or `res/layout` entries,
 if any `res/layout` directory or symlink exists outside `.git`/build outputs,
 or if the dependency query fails or reports forbidden artifacts. Run the Play
 safety audit default and with `--apk`/`--aab` for merged permissions; it must
-print `RESULT: PASS`. The full gate requires at least 120 passing tests across
-twelve suites with 0 skipped, lint 0 errors / 0 warnings, release APK below
+print `RESULT: PASS`. The full gate enforces a 120-test floor across twelve
+suites (183 live tests at v2.0.0 baseline) with 0 skipped, lint 0 errors /
+0 warnings, release APK below
 320000 bytes, and a valid release AAB. For manual Gradle runs, set
 `JAVA_HOME="$HOME/.local/opt/jdk17"` and prepend `$JAVA_HOME/bin` to `PATH`, or
 use another installed JDK 17+.

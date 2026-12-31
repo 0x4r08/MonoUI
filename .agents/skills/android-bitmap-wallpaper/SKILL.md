@@ -210,8 +210,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 .agents/skills/adversarial-android-review/scripts/run_full_gate.sh
 ```
 
-- Pass criteria: at least 120 tests across twelve pure-JVM suites pass with 0
-  skipped/failures, lint 0 errors / 0 warnings, release APK strictly below
+- Pass criteria: 183 live tests at v2.0.0 across twelve pure-JVM suites pass
+  with 0 skipped/failures (release gate floor at least 120), lint 0 errors /
+  0 warnings, release APK strictly below
   320000 bytes (target 180000-260000 bytes; v1.3.0 reference 123998 bytes),
   release AAB builds, and the full gate exits 0 with passing budget and Play
   safety audit results. For any logic defect in Wallpaper Studio, icon

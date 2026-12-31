@@ -34,6 +34,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import com.monoui.app.core.ApiCapabilities;
 import com.monoui.app.core.AppCatalog;
 import com.monoui.app.core.AppCatalogFilter;
 import com.monoui.app.core.AppCategorizer;
@@ -363,6 +364,13 @@ public class MonoHomeActivity extends Activity {
         searchOverlay.setAutoLaunchSingleMatch(preferences.getAutoLaunchSingleMatch());
 
         rebuildPages(false);
+        snapPageLayout.setOnPageChangedListener((pageId, index) -> {
+            // Any page change re-locks PIN-hidden apps; leaving/entering App Page
+            // never preserves an unlocked Hidden tab across navigation.
+            if (appPageView != null) {
+                appPageView.lockHiddenTab();
+            }
+        });
         insetsHost.addView(searchOverlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
@@ -523,6 +531,9 @@ public class MonoHomeActivity extends Activity {
         } else if (MonoPreferences.KEY_CUSTOM_CATEGORIES.equals(key)
                 || MonoPreferences.KEY_HIDDEN_KEYS.equals(key)
                 || MonoPreferences.KEY_CATEGORY_OVERRIDES.equals(key)) {
+            if (MonoPreferences.KEY_HIDDEN_KEYS.equals(key)) {
+                refreshHomeData();
+            }
             refreshCategoryData();
             refreshSearchCatalog();
         } else if (MonoPreferences.KEY_AUTO_LAUNCH_SINGLE_MATCH.equals(key)) {
@@ -601,6 +612,7 @@ public class MonoHomeActivity extends Activity {
         if (homePageView == null) {
             return;
         }
+        homePageView.setHiddenKeys(preferences.getHiddenKeys());
         homePageView.setData(
             normalizedSlots(), preferences.getFolders(), appByKey, installedKeys);
         homePageView.setLayoutPreset(preferences.getHomeLayoutPreset());
@@ -815,12 +827,39 @@ public class MonoHomeActivity extends Activity {
         }
     }
 
+    private boolean isHiddenComponentKey(String componentKey) {
+        if (componentKey == null) {
+            return false;
+        }
+        String key = componentKey.trim();
+        if (key.isEmpty()) {
+            return false;
+        }
+        Set<String> hidden = preferences.getHiddenKeys();
+        if (hidden.contains(key)) {
+            return true;
+        }
+        int slash = key.indexOf('/');
+        if (slash > 0 && slash < key.length() - 1) {
+            String pkg = key.substring(0, slash);
+            String cls = key.substring(slash + 1);
+            if (cls.startsWith(".")) {
+                return hidden.contains(pkg + "/" + pkg + cls);
+            }
+        }
+        return false;
+    }
+
     private void launchComponent(String componentKey) {
         if (destroyed || componentKey == null) {
             return;
         }
         String key = componentKey.trim();
         if (key.isEmpty()) {
+            return;
+        }
+        if (isHiddenComponentKey(key)) {
+            Toast.makeText(this, "App is hidden", Toast.LENGTH_SHORT).show();
             return;
         }
         AppCatalogFilter.AppRecord record = appByKey.get(key);
@@ -852,8 +891,30 @@ public class MonoHomeActivity extends Activity {
         }
     }
 
+    private LauncherConfigModels.FolderData visibleFolder(
+            LauncherConfigModels.FolderData folder) {
+        if (folder == null) {
+            return null;
+        }
+        Set<String> hidden = preferences.getHiddenKeys();
+        List<String> keys = new ArrayList<>();
+        for (String key : folder.componentKeys) {
+            if (key != null && !key.trim().isEmpty() && !hidden.contains(key.trim())) {
+                keys.add(key);
+            }
+        }
+        return new LauncherConfigModels.FolderData(folder.folderId, folder.name, keys);
+    }
+
     private void openFolder(LauncherConfigModels.FolderData folder, String label) {
         if (destroyed || folder == null) {
+            return;
+        }
+        LauncherConfigModels.FolderData filtered = visibleFolder(folder);
+        if (filtered == null) {
+            return;
+        }
+        if (filtered.componentKeys.isEmpty() && !folder.componentKeys.isEmpty()) {
             return;
         }
         if (activeFolderDialog != null) {
@@ -861,7 +922,7 @@ public class MonoHomeActivity extends Activity {
             activeFolderDialog = null;
         }
         activeFolderDialog = FolderPopupDialog.show(
-            this, iconRenderer, iconStyle, iconPx, folder, appByKey,
+            this, iconRenderer, iconStyle, iconPx, filtered, appByKey,
             new FolderPopupDialog.Listener() {
                 @Override
                 public void onLaunchApp(String componentKey) {
@@ -925,6 +986,13 @@ public class MonoHomeActivity extends Activity {
                 public void onOpenSlot(int targetSlotId) {
                     activeSlotEditorDialog = null;
                     openSlotById(targetSlotId);
+                }
+
+                @Override
+                public void onDeleteWidgetId(int appWidgetId) {
+                    if (widgetController != null && appWidgetId >= 0) {
+                        widgetController.deleteWidgetId(appWidgetId);
+                    }
                 }
             });
     }
@@ -1042,9 +1110,11 @@ public class MonoHomeActivity extends Activity {
         }
         AppWidgetProviderInfo info = widgetController.getProviderInfo(widgetId);
         if (info != null && info.configure != null) {
-            if (widgetController.launchConfigure(this, widgetId, REQ_CONFIGURE)) {
+            if (!widgetController.launchConfigure(this, widgetId, REQ_CONFIGURE)) {
+                failPendingWidget("Widget configuration unavailable");
                 return;
             }
+            return;
         }
         onWidgetBindSucceeded(widgetId);
     }
@@ -1139,6 +1209,10 @@ public class MonoHomeActivity extends Activity {
                 for (int i = 0; i < slots.size(); i++) {
                     LauncherConfigModels.HomeSlot slot = slots.get(i);
                     if (slot.slotId == slotId) {
+                        int oldPopupId = slot.doubleTapWidgetId;
+                        if (oldPopupId >= 0 && oldPopupId != widgetId) {
+                            widgetController.deleteWidgetId(oldPopupId);
+                        }
                         slots.set(i, new LauncherConfigModels.HomeSlot(
                             slot.slotId, slot.type, slot.primaryComponent,
                             slot.doubleTapComponent, widgetId, slot.folderId));
@@ -1448,6 +1522,9 @@ public class MonoHomeActivity extends Activity {
 
     @Override
     protected void onStop() {
+        if (appPageView != null) {
+            appPageView.lockHiddenTab();
+        }
         unregisterAlarmReceiver();
         removeBlurListener();
         try {
@@ -1496,7 +1573,8 @@ public class MonoHomeActivity extends Activity {
     }
 
     private void registerBackCallback() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ApiCapabilities.supportsPredictiveBackApi(Build.VERSION.SDK_INT)) {
             backCallback = this::handleBackPressed;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
@@ -1504,17 +1582,20 @@ public class MonoHomeActivity extends Activity {
     }
 
     private void unregisterBackCallback() {
-        if (backCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (backCallback != null
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ApiCapabilities.supportsPredictiveBackApi(Build.VERSION.SDK_INT)) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
         }
         backCallback = null;
     }
 
     /*
-     * Narrow platform-only suppression: OnBackInvokedCallback is registered for
-     * API 33+ above, and this deprecated hook exists solely for API 31-32 where
-     * OnBackInvokedDispatcher does not exist. Lint's GestureBackNavigation check
-     * does not model per-API-tier platform callbacks (AndroidX is forbidden here).
+     * Narrow platform-only suppression: OnBackInvokedCallback is registered when
+     * ApiCapabilities.supportsPredictiveBackApi (API 33+) above, and this deprecated
+     * hook exists solely for API 31-32 where OnBackInvokedDispatcher does not exist.
+     * Lint's GestureBackNavigation check does not model per-API-tier platform
+     * callbacks (AndroidX is forbidden here).
      */
     @Override
     @SuppressLint("GestureBackNavigation")

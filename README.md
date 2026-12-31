@@ -55,7 +55,7 @@ adb install -r MonoUI-v2.0.0.apk
 4. For full-screen grayscale, tap **Open Color Correction** and follow the one-line path shown for your device.
 5. To return to your previous launcher, open Android Settings -> Apps -> Default apps -> Home app (or the Home role prompt).
 
-Uninstalling uses the normal Android **App Info** screen (long-press any app row -> App Info). No extra permissions are requested.
+Uninstalling uses the normal Android **Settings -> Apps -> MonoUI** path (MonoUI excludes itself from its launcher catalog, so no launcher app row is needed). No extra permissions are requested.
 
 ## Permissions & privacy
 
@@ -103,9 +103,9 @@ python3 scripts/validate_skills.py
 ./scripts/verify_device.sh
 ```
 
-`verify_device.sh` is device-agnostic: it prints manufacturer/model/API, asserts Android 12+ (API 31+), installs the release APK, verifies only `SET_WALLPAPER` via aapt2/dumpsys with zero forbidden permissions, cold-launches MainActivity and MonoHomeActivity with fail-closed crash/ANR/SecurityException checks, verifies Left Rail Home, App Page category tabs, live Search/Calculator (`2+3 = 5`), and predictive back staying on Home, and checks that `MonoLiveWallpaperService` is resolvable.
+`verify_device.sh` is device-agnostic: it prints manufacturer/model/API, asserts Android 12+ (API 31+), installs the release APK, verifies only `SET_WALLPAPER` via aapt2/dumpsys with zero forbidden permissions, cold-launches MainActivity and MonoHomeActivity with fail-closed crash/ANR/SecurityException checks, verifies Left Rail Home, App Page category tabs (including horizontal tab-strip swipes), live Search/Calculator (`2+3 = 5`), predictive back staying on Home, frameless icon pixel proof (bright glyph + dark transparent corners), Hidden Apps PIN set/verify/lockout-after-5-failures, widget add/cancel/remove, and checks that `MonoLiveWallpaperService` is resolvable. `--self-test` covers permission-dump fixtures plus API 31-37 capability tiers (Photo Picker, native monochrome, predictive back, RenderEffect blur, app category, edge-to-edge, 600dp resizability/cap).
 
-The pure-JVM test baseline is 176 tests across 12 suites (0 skipped/failures), kept above the 120-test release floor.
+The pure-JVM test baseline is 183 tests across 12 suites (0 skipped/failures), kept above the 120-test release floor.
 
 ## Play Console note
 

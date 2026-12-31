@@ -223,19 +223,7 @@ public final class HomeLayoutSectionView extends LinearLayout {
                 Toast.makeText(getContext(), "No PIN set", Toast.LENGTH_SHORT).show();
                 return;
             }
-            Activity activity = getActivity();
-            if (activity == null) {
-                return;
-            }
-            dismissActiveDialog();
-            Dialog dialog = PinLockDialog.showChangePinDialog(
-                activity, prefs, new PinLockDialog.OnPinResultListener() {
-                    @Override
-                    public void onSuccess() {
-                        refreshPinUi();
-                    }
-                });
-            trackDialog(dialog);
+            openChangePinDialog();
         });
 
         clearPinButton = UiFactory.secondaryButton(context, "Clear PIN");
@@ -420,6 +408,10 @@ public final class HomeLayoutSectionView extends LinearLayout {
         if (released) {
             return;
         }
+        if (prefs.isPinSet()) {
+            openChangePinDialog();
+            return;
+        }
         Activity activity = getActivity();
         if (activity == null) {
             return;
@@ -435,15 +427,28 @@ public final class HomeLayoutSectionView extends LinearLayout {
         trackDialog(dialog);
     }
 
-    private void trackDialog(Dialog dialog) {
-        activeDialog = dialog;
-        if (dialog != null) {
-            dialog.setOnDismissListener(d -> {
-                if (activeDialog == d) {
-                    activeDialog = null;
+    private void openChangePinDialog() {
+        if (released) {
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        dismissActiveDialog();
+        Dialog dialog = PinLockDialog.showChangePinDialog(
+            activity, prefs, new PinLockDialog.OnPinResultListener() {
+                @Override
+                public void onSuccess() {
+                    refreshPinUi();
                 }
             });
-        }
+        trackDialog(dialog);
+    }
+
+    private void trackDialog(Dialog dialog) {
+        dismissActiveDialog();
+        activeDialog = dialog;
     }
 
     private void dismissActiveDialog() {
@@ -459,6 +464,8 @@ public final class HomeLayoutSectionView extends LinearLayout {
         }
         boolean set = prefs.isPinSet();
         pinStatus.setText(buildPinStatus(set));
+        setPinButton.setEnabled(!set);
+        setPinButton.setAlpha(set ? 0.35f : 1f);
         changePinButton.setEnabled(set);
         clearPinButton.setEnabled(set);
         changePinButton.setAlpha(set ? 1f : 0.35f);

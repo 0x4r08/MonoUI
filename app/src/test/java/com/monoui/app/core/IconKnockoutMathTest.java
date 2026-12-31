@@ -75,6 +75,21 @@ public class IconKnockoutMathTest {
         return dx * dx + dy * dy > radius * radius;
     }
 
+    private static int[] roundedWhitePlate(int size, int radius) {
+        int[] pixels = new int[size * size];
+        int far = size - 1 - radius;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int dx = x < radius ? radius - x : (x > far ? x - far : 0);
+                int dy = y < radius ? radius - y : (y > far ? y - far : 0);
+                if (dx * dx + dy * dy <= radius * radius) {
+                    pixels[y * size + x] = WHITE;
+                }
+            }
+        }
+        return pixels;
+    }
+
     @Test
     public void utilityClassCannotBeInstantiated() throws Exception {
         Constructor<IconKnockoutMath> constructor =
@@ -94,6 +109,61 @@ public class IconKnockoutMathTest {
         assertEquals(255, sample[2]);
         assertTrue("white plate confidence should be high: " + sample[3], sample[3] >= 70);
         assertTrue(sample[3] <= 100);
+    }
+
+    @Test
+    public void samplesLargeRadiusRoundedPlateFromEdgeMidpointsAndKnocksOutPlate() {
+        int w = 192;
+        int h = 192;
+        int[] pixels = roundedWhitePlate(w, 42);
+        fillRect(pixels, w, h, 72, 72, 120, 120, RED);
+
+        int[] sample = IconKnockoutMath.sampleCornerPlateColor(pixels, w, h);
+        assertTrue("red edge fallback: " + sample[0], sample[0] >= 200);
+        assertTrue("green edge fallback: " + sample[1], sample[1] >= 200);
+        assertTrue("blue edge fallback: " + sample[2], sample[2] >= 200);
+        assertTrue("edge fallback confidence >= 45: " + sample[3], sample[3] >= 45);
+        assertTrue(sample[3] <= 100);
+
+        IconKnockoutMath.knockoutBackgroundToAlpha(pixels, w, h,
+            sample[0], sample[1], sample[2], 30, 20);
+        assertEquals("corner should be transparent", 0, alphaOf(pixels[0]));
+        assertEquals("top edge midpoint should be transparent", 0,
+            alphaOf(pixels[4 * w + 96]));
+        assertEquals("left edge midpoint should be transparent", 0,
+            alphaOf(pixels[96 * w + 4]));
+        assertEquals("interior logo preserved", 255,
+            alphaOf(pixels[96 * w + 96]));
+    }
+
+    @Test
+    public void framelessCenteredGlyphWithoutPerimeterContactStaysUntouched() {
+        int w = 192;
+        int h = 192;
+        int[] pixels = new int[w * h];
+        fillRect(pixels, w, h, 72, 72, 120, 120, WHITE);
+        int[] sample = IconKnockoutMath.sampleCornerPlateColor(pixels, w, h);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, sample);
+        IconKnockoutMath.knockoutBackgroundToAlpha(pixels, w, h,
+            sample[0], sample[1], sample[2], 20, 10);
+        assertEquals(255, alphaOf(pixels[96 * w + 96]));
+        assertEquals(0, alphaOf(pixels[0]));
+    }
+
+    @Test
+    public void framelessGlyphWithTinyEdgeTouchIsNotMisclassifiedAsPlate() {
+        int w = 192;
+        int h = 192;
+        int[] pixels = new int[w * h];
+        // Narrow bar touches only the top perimeter within <20% of edge-midpoint samples.
+        fillRect(pixels, w, h, 94, 0, 102, 60, WHITE);
+        int[] sample = IconKnockoutMath.sampleCornerPlateColor(pixels, w, h);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, sample);
+        IconKnockoutMath.knockoutBackgroundToAlpha(pixels, w, h,
+            sample[0], sample[1], sample[2], 20, 10);
+        assertEquals(255, alphaOf(pixels[5 * w + 96]));
+        assertEquals(255, alphaOf(pixels[40 * w + 96]));
+        assertEquals(0, alphaOf(pixels[0]));
     }
 
     @Test

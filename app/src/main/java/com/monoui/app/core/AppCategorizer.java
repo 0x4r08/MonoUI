@@ -222,6 +222,52 @@ public final class AppCategorizer {
         return new LauncherConfigModels.CustomCategoryData(id, name);
     }
 
+    /**
+     * Returns true iff a non-null trimmed componentKey matches any trimmed key in
+     * hiddenKeys. Null/blank keys and null sets are tolerated safely.
+     */
+    public static boolean isHiddenComponent(String componentKey, Set<String> hiddenKeys) {
+        if (componentKey == null || hiddenKeys == null || hiddenKeys.isEmpty()) {
+            return false;
+        }
+        String trimmedKey = componentKey.trim();
+        if (trimmedKey.isEmpty()) {
+            return false;
+        }
+        for (String hidden : hiddenKeys) {
+            if (hidden != null && trimmedKey.equals(hidden.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns a new list preserving order with null/blank component keys and hidden
+     * keys removed; safe for null input list or null hidden set.
+     */
+    public static List<String> filterHiddenComponents(List<String> componentKeys,
+            Set<String> hiddenKeys) {
+        List<String> filtered = new ArrayList<>();
+        if (componentKeys == null) {
+            return filtered;
+        }
+        for (String key : componentKeys) {
+            if (key == null) {
+                continue;
+            }
+            String trimmed = key.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (isHiddenComponent(trimmed, hiddenKeys)) {
+                continue;
+            }
+            filtered.add(trimmed);
+        }
+        return filtered;
+    }
+
     /** Returns non-null apps whose componentKey is not in hiddenKeys, preserving order. */
     public static List<AppCatalogFilter.AppRecord> visibleApps(
             List<AppCatalogFilter.AppRecord> apps, Set<String> hiddenKeys) {
@@ -233,7 +279,7 @@ public final class AppCategorizer {
             if (app == null) {
                 continue;
             }
-            if (hiddenKeys != null && hiddenKeys.contains(app.componentKey)) {
+            if (isHiddenComponent(app.componentKey, hiddenKeys)) {
                 continue;
             }
             visible.add(app);
@@ -252,7 +298,7 @@ public final class AppCategorizer {
             if (app == null) {
                 continue;
             }
-            if (hiddenKeys.contains(app.componentKey)) {
+            if (isHiddenComponent(app.componentKey, hiddenKeys)) {
                 hidden.add(app);
             }
         }
@@ -290,7 +336,7 @@ public final class AppCategorizer {
                 if (app == null) {
                     continue;
                 }
-                if (hiddenKeys != null && hiddenKeys.contains(app.componentKey)) {
+                if (isHiddenComponent(app.componentKey, hiddenKeys)) {
                     continue;
                 }
                 String id = resolveCategoryId(app.categoryInt, app.packageName, app.label,

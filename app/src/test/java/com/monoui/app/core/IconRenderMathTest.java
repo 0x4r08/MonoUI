@@ -1,5 +1,6 @@
 package com.monoui.app.core;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -9,6 +10,7 @@ import static org.junit.Assert.fail;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -139,6 +141,47 @@ public class IconRenderMathTest {
             float fraction = IconRenderMath.computeOpticalFillFraction(scale);
             assertTrue("fraction in [0.5, 1.0]: " + fraction,
                 fraction >= 0.5f && fraction <= 1.0f);
+        }
+    }
+
+    @Test
+    public void computeOpticalDestinationSizeFitsTargetBoxAspectPreserving() {
+        assertArrayEquals(new int[] {38, 38},
+            IconRenderMath.computeOpticalDestinationSize(117, 117, 38));
+        assertArrayEquals(new int[] {48, 48},
+            IconRenderMath.computeOpticalDestinationSize(117, 117, 48));
+        assertArrayEquals(new int[] {48, 48},
+            IconRenderMath.computeOpticalDestinationSize(192, 192, 48));
+        assertArrayEquals(new int[] {40, 20},
+            IconRenderMath.computeOpticalDestinationSize(200, 100, 40));
+        assertArrayEquals(new int[] {1, 40},
+            IconRenderMath.computeOpticalDestinationSize(1, 100, 40));
+        assertArrayEquals(new int[] {40, 1},
+            IconRenderMath.computeOpticalDestinationSize(100, 1, 40));
+        assertArrayEquals(new int[] {30, 15},
+            IconRenderMath.computeOpticalDestinationSize(100, 50, 30));
+
+        int[][] cases = {
+            {117, 117, 38}, {117, 117, 48}, {200, 100, 40}, {1, 100, 40},
+            {100, 1, 40}, {999, 1, 17}, {5, 999, 64}, {1920, 1080, 96}
+        };
+        for (int[] c : cases) {
+            int[] size = IconRenderMath.computeOpticalDestinationSize(c[0], c[1], c[2]);
+            assertEquals(2, size.length);
+            assertTrue("dstW>=1", size[0] >= 1);
+            assertTrue("dstH>=1", size[1] >= 1);
+            assertTrue("dstW<=target", size[0] <= c[2]);
+            assertTrue("dstH<=target", size[1] <= c[2]);
+            assertEquals("max dimension fills target", c[2], Math.max(size[0], size[1]));
+        }
+
+        int[][] invalid = {
+            {0, 10, 10}, {10, 0, 10}, {10, 10, 0}, {-5, 10, 10},
+            {10, -5, 10}, {10, 10, -5}, {Integer.MIN_VALUE, 5, 5}
+        };
+        for (int[] c : invalid) {
+            assertArrayEquals("invalid " + Arrays.toString(c), new int[] {0, 0},
+                IconRenderMath.computeOpticalDestinationSize(c[0], c[1], c[2]));
         }
     }
 

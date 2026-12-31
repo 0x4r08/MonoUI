@@ -285,6 +285,46 @@ public class AppCategorizerTest {
     }
 
     @Test
+    public void isHiddenComponentTrimsKeysAndToleratesNulls() {
+        Set<String> hidden = new HashSet<>(Arrays.asList(
+            "com.b/com.b.Main", " com.c/com.c.Main "));
+        assertTrue(AppCategorizer.isHiddenComponent("com.b/com.b.Main", hidden));
+        assertTrue(AppCategorizer.isHiddenComponent("  com.b/com.b.Main  ", hidden));
+        assertTrue(AppCategorizer.isHiddenComponent("com.c/com.c.Main", hidden));
+        assertFalse(AppCategorizer.isHiddenComponent("com.a/com.a.Main", hidden));
+        assertFalse(AppCategorizer.isHiddenComponent(null, hidden));
+        assertFalse(AppCategorizer.isHiddenComponent("   ", hidden));
+        assertFalse(AppCategorizer.isHiddenComponent("com.b/com.b.Main", null));
+        Set<String> withNulls = new HashSet<>();
+        withNulls.add(null);
+        withNulls.add("  ");
+        assertFalse(AppCategorizer.isHiddenComponent("com.a/com.a.Main", withNulls));
+        assertFalse(AppCategorizer.isHiddenComponent(" ", withNulls));
+
+        AppCatalogFilter.AppRecord alpha = app("p.a", "c", "Alpha");
+        AppCatalogFilter.AppRecord beta = app("p.b", "c", "Beta");
+        Set<String> spaced = Collections.singleton(" p.b/c ");
+        assertEquals(Collections.singletonList("Alpha"),
+            labels(AppCategorizer.visibleApps(Arrays.asList(alpha, beta), spaced)));
+        assertEquals(Collections.singletonList("Beta"),
+            labels(AppCategorizer.hiddenApps(Arrays.asList(alpha, beta), spaced)));
+    }
+
+    @Test
+    public void filterHiddenComponentsPreservesOrderDropsBlanksAndHidden() {
+        Set<String> hidden = new HashSet<>(Arrays.asList("b/b.B", " c/c.C "));
+        List<String> input = Arrays.asList(
+            "a/a.A", " b/b.B ", "", null, "  ", "c/c.C", "d/d.D", "a/a.A");
+        List<String> filtered = AppCategorizer.filterHiddenComponents(input, hidden);
+        assertEquals(Arrays.asList("a/a.A", "d/d.D", "a/a.A"), filtered);
+        assertTrue(AppCategorizer.filterHiddenComponents(null, null).isEmpty());
+        assertTrue(AppCategorizer.filterHiddenComponents(null, hidden).isEmpty());
+        assertEquals(Arrays.asList("x/x.X", "y/y.Y"),
+            AppCategorizer.filterHiddenComponents(
+                Arrays.asList(" x/x.X ", null, "", "y/y.Y"), null));
+    }
+
+    @Test
     public void groupByCategoryIsOrderedAlphabeticalAndExcludesHiddenAndEmpty() {
         AppCatalogFilter.AppRecord settings = app("com.android.settings", "M", "Settings");
         AppCatalogFilter.AppRecord whatsapp = app("com.whatsapp", "M", "WhatsApp");

@@ -1031,6 +1031,14 @@ def stale_docs_guard_problems(skills_dir: Path, root: Path):
             r"\bWRITE_SECURE_SETTINGS\b",
             re.IGNORECASE,
         ),
+        re.compile(r"\buniform\s+local\s+grayscale\s+icons\b", re.IGNORECASE),
+        re.compile(r"\bfavorites?\s+cap(?:\s+of)?\s+6\b", re.IGNORECASE),
+        re.compile(r"\bsearchable\s+drawer\b", re.IGNORECASE),
+        re.compile(r"\bMONO_DARK\b", re.IGNORECASE),
+        re.compile(r"\bMONO_NOIR\b", re.IGNORECASE),
+        re.compile(r"\bLight\s+Mono\b"),
+        re.compile(r"\bDark\s+Plate\b"),
+        re.compile(r"\bNoir\s+Contrast\b"),
     ]
     scan_paths = sorted(skills_dir.rglob("*.md")) + [
         root / "README.md",
@@ -1053,6 +1061,55 @@ def stale_docs_guard_problems(skills_dir: Path, root: Path):
                 except ValueError:
                     label = path
                 issues.append(f"{label}: {regex.pattern}")
+    return issues
+
+
+README_UNINSTALL_FORBIDDEN_PATTERNS = [
+    re.compile(r"\buninstall\w*\b[^.\n]{0,80}\blong[- ]press\b", re.IGNORECASE),
+    re.compile(r"\buninstall\w*\b[^.\n]{0,80}\bapp info\b", re.IGNORECASE),
+    re.compile(
+        r"\blong[- ]press\b[^.\n]{0,80}\bapp info\b[^.\n]{0,80}"
+        r"\b(?:uninstall\w*|remove)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bapp info\b[^.\n]{0,80}\b(?:uninstall\w*|remove)\b[^.\n]{0,50}\bmonoui\b"
+        r"|\bmonoui\b[^.\n]{0,70}\bapp info\b[^.\n]{0,80}\b(?:uninstall\w*|remove)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bmonoui\b[^.\n]{0,50}\b(?:appears|shows up|is listed|is visible|is shown)\b"
+        r"[^.\n]{0,40}\b(?:in|inside)\b[^.\n]{0,30}\b(?:its own|own|the same)\b"
+        r"[^.\n]{0,25}\b(?:launcher )?(?:catalog|app drawer|drawer)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:uninstall\w*|remove)\b[^.\n]{0,50}\b(?:from|via|through)\b"
+        r"[^.\n]{0,25}\b(?:app drawer|launcher app row|app row|app info)\b",
+        re.IGNORECASE,
+    ),
+]
+
+
+def readme_uninstall_contract_problems(text: str):
+    normalized = " ".join(text.lower().replace("\u2192", "->").split())
+    issues = []
+    if not re.search(r"\bsettings\s*->\s*apps\b", normalized):
+        issues.append("README must document uninstall via Android Settings -> Apps")
+    if "uninstall" not in normalized:
+        issues.append("README must include uninstall guidance")
+    if not re.search(
+        r"\bexcludes itself from (?:its )?(?:launcher |app )?catalog\b",
+        normalized,
+    ):
+        issues.append(
+            "README must state MonoUI excludes itself from its launcher catalog"
+        )
+    for pattern in README_UNINSTALL_FORBIDDEN_PATTERNS:
+        if pattern.search(normalized):
+            issues.append(
+                "README obsolete/untrue uninstall claim matched: " + pattern.pattern
+            )
     return issues
 
 
@@ -1123,6 +1180,104 @@ def run_documentation_contracts(report: Report) -> None:
             report.fail(
                 "installing SKILL Play-safe docs",
                 "document device-agnostic v2.0.0 SET_WALLPAPER-only checks, no Shizuku/ADB grants, MainActivity/MonoHomeActivity cold launches, live wallpaper, monoui_prefs, self-test",
+            )
+    try:
+        readme_text = read_text(ROOT / "README.md")
+    except OSError as exc:
+        report.fail("README uninstall contract", str(exc))
+    else:
+        readme_problems = readme_uninstall_contract_problems(readme_text)
+        if readme_problems:
+            for problem in readme_problems:
+                report.fail("README uninstall contract", problem)
+        else:
+            report.ok(
+                "README uninstall contract",
+                "documents Settings -> Apps uninstall path and launcher-catalog self-exclusion",
+            )
+    with tempfile.TemporaryDirectory(prefix="monoui-readme-uninstall-test.") as temp_dir:
+        temp_readme_root = Path(temp_dir)
+        bad_readme = temp_readme_root / "README.md"
+        bad_readme.write_text(
+            "Uninstall MonoUI via long-press the MonoUI app row -> App Info -> Uninstall.\n",
+            encoding="utf-8",
+        )
+        bad_readme_text = bad_readme.read_text(encoding="utf-8")
+        bad_readme_issues = readme_uninstall_contract_problems(bad_readme_text)
+        if any(
+            "obsolete/untrue uninstall claim" in issue
+            for issue in bad_readme_issues
+        ):
+            report.ok(
+                "README uninstall contract negative proof",
+                "launcher app row/App Info uninstall claim rejected in temp fixture",
+            )
+        else:
+            report.fail(
+                "README uninstall contract negative proof",
+                "obsolete uninstall claim was not rejected: "
+                + "; ".join(bad_readme_issues),
+            )
+        self_catalog_readme = temp_readme_root / "README-self-catalog.md"
+        self_catalog_readme.write_text(
+            "Uninstall MonoUI from Android Settings -> Apps -> MonoUI, or remove it "
+            "from the app drawer because MonoUI appears in its own launcher catalog.\n",
+            encoding="utf-8",
+        )
+        self_catalog_issues = readme_uninstall_contract_problems(
+            self_catalog_readme.read_text(encoding="utf-8")
+        )
+        if any(
+            "obsolete/untrue uninstall claim" in issue
+            for issue in self_catalog_issues
+        ):
+            report.ok(
+                "README uninstall contract self-catalog negative proof",
+                "MonoUI-appears-in-own-catalog / app-drawer removal claim rejected in temp fixture",
+            )
+        else:
+            report.fail(
+                "README uninstall contract self-catalog negative proof",
+                "self-catalog claim was not rejected: "
+                + "; ".join(self_catalog_issues),
+            )
+        missing_path_readme = temp_readme_root / "README-missing-path.md"
+        missing_path_readme.write_text(
+            "Uninstall MonoUI normally.\n", encoding="utf-8"
+        )
+        missing_path_issues = readme_uninstall_contract_problems(
+            missing_path_readme.read_text(encoding="utf-8")
+        )
+        if any("Settings -> Apps" in issue for issue in missing_path_issues):
+            report.ok(
+                "README uninstall contract missing-path negative proof",
+                "missing Settings -> Apps path rejected in temp fixture",
+            )
+        else:
+            report.fail(
+                "README uninstall contract missing-path negative proof",
+                "missing Settings -> Apps path was not rejected: "
+                + "; ".join(missing_path_issues),
+            )
+        clean_readme = temp_readme_root / "README-clean.md"
+        clean_readme.write_text(
+            "Uninstall MonoUI from Android Settings -> Apps -> MonoUI. "
+            "MonoUI excludes itself from its launcher catalog, so no launcher "
+            "app row is needed.\n",
+            encoding="utf-8",
+        )
+        clean_readme_issues = readme_uninstall_contract_problems(
+            clean_readme.read_text(encoding="utf-8")
+        )
+        if not clean_readme_issues:
+            report.ok(
+                "README uninstall contract clean fixture",
+                "Settings -> Apps path and self-exclusion wording accepted",
+            )
+        else:
+            report.fail(
+                "README uninstall contract clean fixture",
+                "clean fixture rejected: " + "; ".join(clean_readme_issues),
             )
     guard_issues = stale_docs_guard_problems(SKILLS_DIR, ROOT)
     if guard_issues:
@@ -1197,6 +1352,51 @@ def run_documentation_contracts(report: Report) -> None:
             report.fail(
                 "stale docs guard old 180000 baseline rejected",
                 "old fixture was not rejected: " + "; ".join(old_baseline_issues),
+            )
+        obsolete_v13_claims = [
+            "uniform local grayscale icons",
+            "favorites cap 6",
+            "searchable drawer",
+            "MONO_DARK",
+            "MONO_NOIR",
+            "Light Mono",
+            "Dark Plate",
+            "Noir Contrast",
+        ]
+        unrejected = []
+        for index, claim in enumerate(obsolete_v13_claims):
+            rubric.write_text(
+                clean_contract + f"stale claim: {claim}\n",
+                encoding="utf-8",
+            )
+            claim_issues = stale_docs_guard_problems(fake_skills, temp_root)
+            if not claim_issues:
+                unrejected.append(claim)
+        if unrejected:
+            report.fail(
+                "stale docs guard obsolete v1.3 icon/drawer claims rejected",
+                "not rejected: " + ", ".join(unrejected),
+            )
+        else:
+            report.ok(
+                "stale docs guard obsolete v1.3 icon/drawer claims rejected",
+                "all 8 obsolete icon-style/drawer/favorites phrases rejected in fixtures",
+            )
+        rubric.write_text(
+            clean_contract
+            + "WallpaperMath.LiveColorSeed.MONO_LIGHT is Silver Light, not an icon style.\n",
+            encoding="utf-8",
+        )
+        live_seed_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if not live_seed_issues:
+            report.ok(
+                "stale docs guard accepts WallpaperMath MONO_LIGHT seed wording",
+                "legitimate LiveColorSeed.MONO_LIGHT mention accepted",
+            )
+        else:
+            report.fail(
+                "stale docs guard accepts WallpaperMath MONO_LIGHT seed wording",
+                "legitimate seed wording rejected: " + "; ".join(live_seed_issues),
             )
 
 

@@ -240,11 +240,24 @@ public final class CategoryAppPageView extends LinearLayout {
     }
 
     public boolean dismissActiveDialog() {
-        if (activeDialog != null && activeDialog.isShowing()) {
-            activeDialog.dismiss();
-            return true;
+        boolean wasShowing = false;
+        if (activeDialog != null) {
+            wasShowing = activeDialog.isShowing();
+            if (wasShowing) {
+                activeDialog.dismiss();
+            }
+            activeDialog = null;
         }
-        return false;
+        return wasShowing;
+    }
+
+    /** Re-locks PIN-hidden apps when leaving the App page or backgrounding Home. */
+    public void lockHiddenTab() {
+        hiddenUnlocked = false;
+        selectedTabId = TAB_ALL;
+        dismissActiveDialog();
+        rebuildTabs();
+        refresh();
     }
 
     public void clearBindings() {
@@ -361,14 +374,8 @@ public final class CategoryAppPageView extends LinearLayout {
     }
 
     private void trackDialog(Dialog dialog) {
+        dismissActiveDialog();
         activeDialog = dialog;
-        if (dialog != null) {
-            dialog.setOnDismissListener(d -> {
-                if (activeDialog == d) {
-                    activeDialog = null;
-                }
-            });
-        }
     }
 
     private Activity getActivity() {

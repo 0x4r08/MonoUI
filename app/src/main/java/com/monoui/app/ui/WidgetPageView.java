@@ -331,7 +331,8 @@ public final class WidgetPageView extends FrameLayout {
         return builder.toString();
     }
 
-    private final class StackCardView extends LinearLayout {
+    private final class StackCardView extends LinearLayout
+            implements SnapPageLayout.HorizontalGestureTarget {
 
         private final GestureDetector detector;
         private LauncherConfigModels.WidgetStackData stack;
@@ -368,7 +369,8 @@ public final class WidgetPageView extends FrameLayout {
         @Override
         public boolean dispatchTouchEvent(MotionEvent event) {
             detector.onTouchEvent(event);
-            return super.dispatchTouchEvent(event);
+            super.dispatchTouchEvent(event);
+            return true;
         }
     }
 }

@@ -428,7 +428,7 @@ public final class IconGrayscaleRenderer {
             if (drawable == null) {
                 return renderFallbackInitial(app, px, snapshot);
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            if (ApiCapabilities.supportsNativeMonochromeLayer(Build.VERSION.SDK_INT)
                     && drawable instanceof AdaptiveIconDrawable) {
                 Bitmap tier2 = renderTier2Monochrome(drawable, px, snapshot);
                 if (tier2 != null) {
@@ -489,19 +489,21 @@ public final class IconGrayscaleRenderer {
     }
 
     @SuppressLint("NewApi")
-    private static Bitmap renderTier2Monochrome(Drawable drawable, int px, RenderConfig snapshot) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+    private static Drawable getNativeMonochromeLayer(Drawable drawable) {
+        // ApiCapabilities.supportsNativeMonochromeLayer proves getMonochrome() exists (API 33+).
+        if (!ApiCapabilities.supportsNativeMonochromeLayer(Build.VERSION.SDK_INT)
+                || !(drawable instanceof AdaptiveIconDrawable)) {
             return null;
         }
-        if (!(drawable instanceof AdaptiveIconDrawable)) {
-            return null;
-        }
-        Drawable monochrome;
         try {
-            monochrome = ((AdaptiveIconDrawable) drawable).getMonochrome();
+            return ((AdaptiveIconDrawable) drawable).getMonochrome();
         } catch (RuntimeException | OutOfMemoryError e) {
             return null;
         }
+    }
+
+    private static Bitmap renderTier2Monochrome(Drawable drawable, int px, RenderConfig snapshot) {
+        Drawable monochrome = getNativeMonochromeLayer(drawable);
         if (monochrome == null) {
             return null;
         }
@@ -523,11 +525,9 @@ public final class IconGrayscaleRenderer {
                 pixels, workSize, workSize, MONOCHROME_ALPHA_MIN);
             int contentW = Math.max(1, box[2] - box[0]);
             int contentH = Math.max(1, box[3] - box[1]);
-            float userScale = snapshot.iconScalePercent / 100f;
-            float scale = IconKnockoutMath.computeOpticalDrawScale(
-                contentW, contentH, px, userScale);
-            int destW = Math.max(1, Math.round(contentW * scale));
-            int destH = Math.max(1, Math.round(contentH * scale));
+            int[] dstSize = computeOpticalDestination(px, snapshot, contentW, contentH);
+            int destW = dstSize[0];
+            int destH = dstSize[1];
             float left = (px - destW) / 2f;
             float top = (px - destH) / 2f;
             output = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
@@ -598,11 +598,9 @@ public final class IconGrayscaleRenderer {
                 pixels, workSize, workSize, MONOCHROME_ALPHA_MIN);
             int contentW = Math.max(1, box[2] - box[0]);
             int contentH = Math.max(1, box[3] - box[1]);
-            float userScale = snapshot.iconScalePercent / 100f;
-            float scale = IconKnockoutMath.computeOpticalDrawScale(
-                contentW, contentH, px, userScale);
-            int destW = Math.max(1, Math.round(contentW * scale));
-            int destH = Math.max(1, Math.round(contentH * scale));
+            int[] dstSize = computeOpticalDestination(px, snapshot, contentW, contentH);
+            int destW = dstSize[0];
+            int destH = dstSize[1];
             float left = (px - destW) / 2f;
             float top = (px - destH) / 2f;
             output = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
@@ -800,6 +798,30 @@ public final class IconGrayscaleRenderer {
         }
         canvas.clipPath(path);
         return saveCount;
+    }
+
+    private static int[] computeOpticalDestination(int px, RenderConfig snapshot,
+            int contentW, int contentH) {
+        float userScale = snapshot.iconScalePercent / 100f;
+        int targetBoxPx = Math.round(px * IconRenderMath.computeOpticalFillFraction(userScale));
+        targetBoxPx = Math.max(1, Math.min(px, targetBoxPx));
+        int[] dstSize = IconRenderMath.computeOpticalDestinationSize(
+            contentW, contentH, targetBoxPx);
+        int dstW = dstSize != null && dstSize.length >= 2 ? dstSize[0] : 1;
+        int dstH = dstSize != null && dstSize.length >= 2 ? dstSize[1] : 1;
+        if (dstW < 1) {
+            dstW = 1;
+        }
+        if (dstH < 1) {
+            dstH = 1;
+        }
+        if (dstW > px) {
+            dstW = px;
+        }
+        if (dstH > px) {
+            dstH = px;
+        }
+        return new int[] {dstW, dstH};
     }
 
     private static int computeWorkSize(int px) {

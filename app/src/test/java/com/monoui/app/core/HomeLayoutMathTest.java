@@ -274,6 +274,78 @@ public class HomeLayoutMathTest {
     }
 
     @Test
+    public void allPresetsStayTouchSafeAndNonOverlappingAcrossResponsiveProfiles() {
+        float[][] profiles = {
+            {360f, 800f}, {411f, 914f}, {360f, 709.5f}, {1280f, 800f},
+            {800f, 360f}, {915f, 412f}, {720f, 400f}, {800f, 480f},
+            {2560f, 1600f}
+        };
+        for (float[] dim : profiles) {
+            String profile = dim[0] + "x" + dim[1];
+            for (HomeLayoutMath.HomeLayoutPreset preset :
+                    HomeLayoutMath.HomeLayoutPreset.values()) {
+                String context = preset + " " + profile;
+                List<HomeLayoutMath.SlotRect> slots =
+                    HomeLayoutMath.computeSlots(preset, 50, dim[0], dim[1]);
+                assertTrue(context + " returns slots", !slots.isEmpty());
+                assertTrue(context + " capacity <= requested", slots.size() <= 50);
+                assertEquals(context + " slotCount=1", 1,
+                    HomeLayoutMath.computeSlots(preset, 1, dim[0], dim[1]).size());
+                assertTrue(context + " slotCount=0",
+                    HomeLayoutMath.computeSlots(preset, 0, dim[0], dim[1]).isEmpty());
+                assertStrictlyInsideAndNonOverlapping(slots, context);
+
+                float[][] rawBoxes = new float[slots.size()][];
+                float[][] expandedBoxes = new float[slots.size()][];
+                for (int i = 0; i < slots.size(); i++) {
+                    HomeLayoutMath.SlotRect rect = slots.get(i);
+                    float left = rect.left * dim[0];
+                    float top = rect.top * dim[1];
+                    float right = rect.right * dim[0];
+                    float bottom = rect.bottom * dim[1];
+                    assertTrue(context + " raw width>=48 slot " + i + "=" + (right - left),
+                        right - left >= 48f - 0.02f);
+                    assertTrue(context + " raw height>=48 slot " + i + "=" + (bottom - top),
+                        bottom - top >= 48f - 0.02f);
+                    rawBoxes[i] = new float[] {left, top, right, bottom};
+                    expandedBoxes[i] = expandedTouchBoxDp(rect, dim[0], dim[1]);
+                    float[][] box = {expandedBoxes[i]};
+                    assertTrue(context + " expanded width slot " + i,
+                        box[0][2] - box[0][0] >= 48f - 0.001f);
+                    assertTrue(context + " expanded height slot " + i,
+                        box[0][3] - box[0][1] >= 48f - 0.001f);
+                    assertTrue(context + " expanded inside x slot " + i,
+                        box[0][0] >= -0.001f && box[0][2] <= dim[0] + 0.001f);
+                    assertTrue(context + " expanded inside y slot " + i,
+                        box[0][1] >= -0.001f && box[0][3] <= dim[1] + 0.001f);
+                }
+                for (int i = 0; i < slots.size(); i++) {
+                    for (int j = i + 1; j < slots.size(); j++) {
+                        float[] rawA = rawBoxes[i];
+                        float[] rawB = rawBoxes[j];
+                        boolean rawSeparated = rawA[2] <= rawB[0] || rawB[2] <= rawA[0]
+                            || rawA[3] <= rawB[1] || rawB[3] <= rawA[1];
+                        assertTrue(context + " raw overlap " + i + "/" + j, rawSeparated);
+                        float[] expA = expandedBoxes[i];
+                        float[] expB = expandedBoxes[j];
+                        boolean expSeparated = expA[2] <= expB[0] || expB[2] <= expA[0]
+                            || expA[3] <= expB[1] || expB[3] <= expA[1];
+                        assertTrue(context + " expanded overlap " + i + "/" + j
+                            + ": " + java.util.Arrays.toString(expA) + " vs "
+                            + java.util.Arrays.toString(expB), expSeparated);
+                    }
+                }
+            }
+        }
+        List<HomeLayoutMath.SlotRect> compactRail = HomeLayoutMath.computeSlots(
+            HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL, 17, 800f, 360f);
+        assertTrue("short landscape LEFT_RAIL must reduce capacity: " + compactRail.size(),
+            compactRail.size() < 17 && compactRail.size() > 0);
+        assertEquals(17, HomeLayoutMath.computeSlots(
+            HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL, 17, 360f, 800f).size());
+    }
+
+    @Test
     public void classicGridUsesFiveColumnsOnNormalAndFourOnNarrowScreens() {
         List<HomeLayoutMath.SlotRect> normal =
             HomeLayoutMath.computeSlots(HomeLayoutMath.HomeLayoutPreset.CLASSIC_GRID, 100,

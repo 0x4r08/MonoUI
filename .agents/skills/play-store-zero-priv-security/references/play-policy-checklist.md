@@ -136,8 +136,9 @@ Run on a built release APK:
   180000-260000 bytes; v1.3.0 reference 123998 bytes), contain zero bundled
   PNG/JPG/JPEG/WebP assets, zero `kotlin/` or `.kotlin_module` entries, and zero
   `res/layout` entries. `app/build/outputs/bundle/release/app-release.aab` must
-  build through `bundleRelease`; all twelve pure-JVM suites with at least 120
-  tests must pass with 0 skipped and `lintRelease` 0 errors / 0 warnings.
+  build through `bundleRelease`; the 183 live tests at v2.0.0 across all twelve
+  pure-JVM suites must pass with 0 skipped (release gate floor stays at 120)
+  and `lintRelease` reports 0 errors / 0 warnings.
 
 ## Fixture and negative-test matrix
 

@@ -9,15 +9,15 @@ validator, attempt real negative tests, and require zero defects before
 
 Verified on the live repository:
 
-- Unit tests: at least 120 passing with 0 skipped across twelve pure-JVM suites
-  under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
+- Unit tests: 183 passing at v2.0.0 baseline with 0 skipped across twelve
+  pure-JVM suites under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
   `IconKnockoutMathTest`, `AppCategorizerTest`, `CalcEvaluatorTest`,
   `PinCryptoTest`, and `HomeLayoutMathTest`. The historical 44-test v1.1 floor
   and 79-test v1.3.0 baseline are exceeded; all twelve suites must stay at 100
-  percent with zero skipped/failures/errors. `run_full_gate.sh` enforces
-  `BASELINE_TESTS=120`.
+  percent with zero skipped/failures/errors. `run_full_gate.sh` enforces the
+  `BASELINE_TESTS=120` release gate floor (183 live tests at v2.0.0 baseline).
 - `lintRelease`: 0 errors / 0 warnings; report text `No issues found.` and
   empty lint XML issue list.
 - Release APK: strictly below 320000 bytes (<320000) at
@@ -488,7 +488,7 @@ Checklist:
   `--gradle`, `--proguard`, `--permissions-file`, `--apk`, `--aab` work.
 - `run_full_gate.sh`: stops on first failure, propagates nonzero, no `|| true`
   around checks, parses JUnit XML test count accurately (sum tests across all
-  files), rejects below 120-test baseline or any skipped/failures/errors,
+  files), rejects below the 120-test gate floor or any skipped/failures/errors,
   parses lint XML for zero Error/Fatal and Warning (or txt `No issues found.`),
   captures exact APK/AAB bytes, rejects APK at or above 320000, requires budget
   lines with matching APK bytes and 0 forbidden deps, requires Play safety audit
@@ -517,8 +517,9 @@ Checklist:
   v1.2 statements, and removed JSON writer/Quick Settings tile/granter claims.
   It must allow negative forbidden-list mentions like "no Shizuku" and
   "`WRITE_SECURE_SETTINGS` forbidden" without false positives.
-- Skills documentation must describe live v2.0.0 accurately: at least 120 tests
-  across twelve suites, APK strictly below 320000 bytes (<320000), AAB, zero
+- Skills documentation must describe live v2.0.0 accurately: 183 live tests at
+  v2.0.0 across twelve suites (gate floor at least 120), APK strictly below
+  320000 bytes (<320000), AAB, zero
   runtime dependencies, Play-safe single permission, 3-tier frameless transparent
   icon pipeline (ExternalIconPackLoader, IconKnockoutMath, IconRenderMath
   IconVisualStyle/IconShape), Smart Launcher 6 Pro replica (SnapPageLayout,
@@ -532,11 +533,15 @@ Checklist:
 - `scripts/verify_device.sh` is Play-safe device-agnostic: asserts API >=31,
   verifies only `SET_WALLPAPER` install-time permission and forbidden permission
   absence, no Shizuku or permission grant/revoke steps, cold launches
-  `MainActivity` and `MonoHomeActivity`, verifies v2.0 pages/icons/calculator/
-  PIN/widgets/live wallpaper resolvable, fail-closed logcat crash/ANR/
-  SecurityException checks, and `--self-test` offline permission-dump/API
-  fixtures (including v2 API capability/gate fixtures). No old theme backup/
-  restore or privileged grant claims; `bash -n` passes.
+  `MainActivity` and `MonoHomeActivity`, and its automated emulator flow verifies
+  Left Rail Home, App Page tabs, live Search+Calculator, predictive back,
+  frameless icon corner pixels, Hidden Apps PIN
+  set/unlock/lockout-after-5-failures, widget add-cancel-add-remove, live
+  wallpaper service registration, and fail-closed logcat crash/ANR/
+  SecurityException checks. Its `--self-test` covers offline permission-dump
+  fixtures and v2 capability-tier API fixtures (API 31-37 gates, including
+  600dp column-cap anchors). No old theme backup/restore or privileged grant
+  claims; `bash -n` passes.
 - Binary/build accuracy: release APK `aapt2 dump permissions` prints ONLY
   `SET_WALLPAPER`; `aapt2 dump badging` shows versionCode 5, versionName `2.0.0`,
   minSdk 31, targetSdk 36; APK strictly below 320000 bytes (<320000); AAB exists
@@ -560,8 +565,9 @@ Checklist:
   `ColorMathTest`, `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
   `IconKnockoutMathTest`, `AppCategorizerTest`, `CalcEvaluatorTest`,
-  `PinCryptoTest`, `HomeLayoutMathTest`; total at least 120 tests, above the
-  historical 44-test v1.1 floor and 79-test v1.3.0 baseline.
+  `PinCryptoTest`, `HomeLayoutMathTest`; total 183 live tests at v2.0.0
+  baseline (release gate floor at least 120), above the historical 44-test
+  v1.1 floor and 79-test v1.3.0 baseline.
 - Test coverage depth: `ColorMathTest` locks Rec.601 luminance rounding, hex
   parsing, preview accent styles/contrast; `ApiCapabilitiesTest` locks API 31-37
   boundaries including `supportsNativeMonochromeLayer` 33+,
@@ -570,7 +576,7 @@ Checklist:
   shortcut packages, grayscale guidance, live color notes; `WallpaperMathTest`
   locks matrices, center-crop, downsample, bounds, noise, LiveColorSeed values,
   hints 1/2, scrim 0..217; `AppCatalogFilterTest` locks sort/exclusion/search
-  ranking/buckets/favorites cap 6/normalization/category filtering;
+  ranking/buckets/favorites normalization/category filtering;
   `IconRenderMathTest` locks sizing 48..192, cache budget 2..8 MB, FNV-1a
   shortcut ids max 64, badge foreground, Unicode-safe initials, IconVisualStyle/
   IconShape parsing; `AppFilterParserTest` locks XML parsing/XXE/limits;
@@ -585,7 +591,8 @@ Checklist:
 - No skipped tests, no weakened assertions, no deleted baseline tests, no new
   test framework or dependency beyond JUnit 4.13.2 and test-only
   `org.json:json:20240303`; no `@Ignore` or new hiding suppressions.
-- Full gate evidence shows passing test count at or above 120 with 0 skipped,
+- Full gate evidence shows passing test count at or above the 120-test gate
+  floor (183 live at v2.0.0 baseline) with 0 skipped,
   0 failures, 0 errors, lint 0 errors / 0 warnings, zero forbidden deps, exact
   APK bytes strictly below 320000 (<320000), AAB bytes/structure valid, Play
   safety audit PASS with APK/AAB, device script syntax PASS, and
@@ -616,7 +623,8 @@ Checklist:
    rounds as needed, then escalate unresolved blockers.
 5. Exit only with `VERDICT: PASS`, zero defects, all trigger cases and
    validator checks passing, valid symlinks, and recorded baseline evidence:
-   at least 120 tests across twelve suites with 0 skipped, lint 0/0, release
+   183 live tests across twelve suites at v2.0.0 baseline (gate floor at least
+   120) with 0 skipped, lint 0/0, release
    APK strictly below 320000 bytes (<320000), AAB built and valid, zero runtime
    dependencies, clean Play safety audit, and clean `verify_device.sh
    --self-test`.

@@ -21,8 +21,8 @@ fallbacks, and troubleshooting.
   (`app/src/main/java/com/monoui/app/core/ApiCapabilities.java`) and
   `OemProfile` (same package) have zero Android imports and take explicit
   `sdkInt`/strings. Live tests: `ApiCapabilitiesTest` and `OemProfileTest`
-  inside the v2.0.0 twelve-suite pure-JVM baseline (at least 120 tests, 0
-  skipped).
+  inside the v2.0.0 twelve-suite pure-JVM baseline (183 live tests, release
+  gate floor at least 120, 0 skipped).
 - `ApiCapabilities` exposes `MIN_SUPPORTED_SDK = 31`,
   `MAX_TESTED_SDK = 37`, `supportsSystemPhotoPicker`,
   `supportsThemedIcons`, `supportsAutoForcedThemedIcons`,
@@ -176,8 +176,9 @@ fallbacks, and troubleshooting.
   HyperOS, OnePlus/OPPO/Realme, Nothing OS, and Vivo/iQOO matrix, manifest query
   justification, icon-pack theme intent queries, ordered intent fallbacks,
   blur/insets troubleshooting, and vendor behavior.
-- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (at least 120
-  tests across twelve suites, 0 skipped) and `lintRelease` 0 errors / 0 warnings
+- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (183 live tests
+  at v2.0.0 across twelve suites, gate floor at least 120, 0 skipped) and
+  `lintRelease` 0 errors / 0 warnings
   using JDK 17; release APK strictly below 320000 bytes, release AAB built;
   run `.agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh`, the
   Play audit at

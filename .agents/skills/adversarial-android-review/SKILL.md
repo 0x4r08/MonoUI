@@ -13,13 +13,13 @@ evidence, output format, and self-healing loop before judging any change.
 
 ## Live baseline (v2.0.0)
 
-- Unit tests: at least 120 passing with 0 skipped across twelve pure-JVM suites
-  under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
+- Unit tests: 183 passing at v2.0.0 baseline with 0 skipped across twelve
+  pure-JVM suites under `app/src/test/java/com/monoui/app/core/`: `ColorMathTest`,
   `ApiCapabilitiesTest`, `OemProfileTest`, `WallpaperMathTest`,
   `AppCatalogFilterTest`, `IconRenderMathTest`, `AppFilterParserTest`,
   `IconKnockoutMathTest`, `AppCategorizerTest`, `CalcEvaluatorTest`,
   `PinCryptoTest`, and `HomeLayoutMathTest`. `run_full_gate.sh` enforces the
-  `BASELINE_TESTS=120` floor and rejects skipped/failures/errors.
+  `BASELINE_TESTS=120` gate floor and rejects skipped/failures/errors.
 - `lintRelease`: 0 errors / 0 warnings.
 - Release APK: strictly below 320000 bytes (v2.0.0 target 180000-260000 bytes;
   v1.3.0 reference 123998 bytes); `bundleRelease` must also build the release
@@ -51,7 +51,10 @@ evidence, output format, and self-healing loop before judging any change.
   `SlotEditorDialog`, `IconPackSectionView`, and `HomeLayoutSectionView`;
   manifest `app/src/main/AndroidManifest.xml`; R8 rules
   `app/proguard-rules.pro`; build config `app/build.gradle.kts`; device script
-  `scripts/verify_device.sh` (with `--self-test` permission/API fixtures).
+  `scripts/verify_device.sh` (with `--self-test` permission and v2 capability
+  API fixtures; automated emulator flow verifies Home/App tabs,
+  Search+Calculator, predictive back, frameless icon corner pixels, Hidden PIN
+  set/unlock/lockout-after-5-failures, and widget add-cancel-add-remove).
 - Manifest requests only install-time `SET_WALLPAPER`, keeps
   `allowBackup="false"` and `enableOnBackInvokedCallback="true"`, and has no
   Shizuku, privileged shell, AccessibilityService,
@@ -92,7 +95,8 @@ gate logic):
 2. Run it and observe failure for the right reason (Red). Save the evidence.
 3. Apply the minimal root-cause fix in production code or script.
 4. Rerun the new test and the full gate to confirm Green with zero regressions.
-5. Keep the regression test permanently; the 120-test baseline may only grow.
+5. Keep the regression test permanently; the 183-test v2.0.0 baseline may only
+   grow (release gate floor remains 120).
 
 - Never weaken, delete, skip, mock away, or rewrite a test expectation to make
   a defect pass. Never hardcode output to appease a guardrail.
@@ -149,8 +153,9 @@ bash -n scripts/verify_device.sh
 ```
 
 - Full gate pass criteria: exit 0; summary table shows unit tests passing at or
-  above the 120-test baseline across twelve suites with 0 skipped/failures/
-  errors, lint 0 errors / 0 warnings, release APK bytes printed exactly and
+  above the 120-test gate floor across twelve suites (183 live at v2.0.0
+  baseline) with 0 skipped/failures/errors, lint 0 errors / 0 warnings,
+  release APK bytes printed exactly and
   strictly below 320000, release AAB built with exact bytes and valid
   `base/manifest/AndroidManifest.xml`/`base/dex/classes.dex`, 0 forbidden
   runtime deps, Play safety audit PASS (static + merged APK + AAB), and device
@@ -212,6 +217,7 @@ planned rather than claiming live classes are absent.
    defect. Never accept the Fixer's summary alone.
 4. Repeat up to 4 rounds, then escalate unresolved blockers.
 5. Exit only on `VERDICT: PASS` with zero defects and 100% pass on the full
-   gate and `scripts/validate_skills.py`; record test count (12 suites,
-   at least 120 tests), lint 0/0, APK/AAB bytes, negative test results,
-   `--self-test` result, and final validator output as evidence.
+   gate and `scripts/validate_skills.py`; record test count (12 suites, 183
+   live tests at v2.0.0 baseline, gate floor 120), lint 0/0, APK/AAB bytes,
+   negative test results, `--self-test` result, and final validator output as
+   evidence.

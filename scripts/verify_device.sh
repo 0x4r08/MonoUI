@@ -76,12 +76,55 @@ text_matches() {
     grep -E -- "$pattern" <<<"$text" >/dev/null 2>&1
 }
 
-api_supported() {
+CONTENT_COLUMN_CAP_DP=600
+
+api_sdk_at_least() {
     local sdk="${1:-}"
-    if [[ ! "$sdk" =~ ^[0-9]+$ ]]; then
+    local floor="${2:-}"
+    if [[ ! "$sdk" =~ ^[0-9]+$ || ! "$floor" =~ ^[0-9]+$ ]]; then
         return 1
     fi
-    (( sdk >= 31 ))
+    (( sdk >= floor ))
+}
+
+api_supported() {
+    api_sdk_at_least "${1:-}" 31
+}
+
+api_supports_photo_picker() {
+    api_sdk_at_least "${1:-}" 33
+}
+
+api_supports_native_monochrome() {
+    api_sdk_at_least "${1:-}" 33
+}
+
+api_supports_predictive_back() {
+    api_sdk_at_least "${1:-}" 33
+}
+
+api_supports_render_blur() {
+    api_sdk_at_least "${1:-}" 31
+}
+
+api_supports_app_category() {
+    api_sdk_at_least "${1:-}" 26
+}
+
+api_requires_edge_to_edge() {
+    local sdk="${1:-}"
+    local target="${2:-}"
+    api_sdk_at_least "$sdk" 35 && api_sdk_at_least "$target" 35
+}
+
+api_requires_large_screen_resizability() {
+    local sdk="${1:-}"
+    local target="${2:-}"
+    api_sdk_at_least "$sdk" 36 && api_sdk_at_least "$target" 36
+}
+
+content_cap_dp() {
+    printf '%s\n' "$CONTENT_COLUMN_CAP_DP"
 }
 
 dump_contains_granted() {
@@ -237,6 +280,596 @@ PY
         return 0
     fi
     return 1
+}
+
+ensure_ui_helper() {
+    local helper="${QA_DIR}/ui_helper.py"
+    if [[ -f "$helper" ]]; then
+        return 0
+    fi
+    cat > "$helper" <<'PY'
+import re
+import struct
+import sys
+import xml.etree.ElementTree as ET
+import zlib
+
+
+def parse_nodes(path):
+    try:
+        root = ET.parse(path).getroot()
+    except Exception:
+        return []
+    nodes = []
+    for node in root.iter("node"):
+        match = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]",
+                         node.attrib.get("bounds", ""))
+        if not match:
+            continue
+        x1, y1, x2, y2 = (int(value) for value in match.groups())
+        nodes.append({
+            "class": node.attrib.get("class", "") or "",
+            "text": node.attrib.get("text", "") or "",
+            "desc": node.attrib.get("content-desc", "") or "",
+            "clickable": node.attrib.get("clickable", "false") == "true",
+            "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+        })
+    return nodes
+
+
+def onscreen(nodes, width, height):
+    result = []
+    for node in nodes:
+        if node["x2"] <= node["x1"] or node["y2"] <= node["y1"]:
+            continue
+        cx = (node["x1"] + node["x2"]) // 2
+        cy = (node["y1"] + node["y2"]) // 2
+        if 0 <= cx < width and 0 <= cy < height:
+            result.append(node)
+    return result
+
+
+def center(node):
+    return (node["x1"] + node["x2"]) // 2, (node["y1"] + node["y2"]) // 2
+
+
+def matches(node, mode, value):
+    if mode == "text":
+        return node["text"] == value
+    if mode == "desc":
+        return node["desc"] == value
+    if mode == "contains":
+        low = value.lower()
+        return low in (node["text"] + " " + node["desc"]).lower()
+    if mode == "class":
+        return value in node["class"]
+    if mode == "clickable":
+        return node["clickable"]
+    if mode == "edittext":
+        return "EditText" in node["class"]
+    return False
+
+
+def load_png(path):
+    data = open(path, "rb").read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos = 8
+    idat = b""
+    width = height = depth = color_type = interlace = 0
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        ctype = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, depth, color_type, _, _, interlace = struct.unpack(
+                ">IIBBBBB", chunk)
+        elif ctype == b"IDAT":
+            idat += chunk
+        elif ctype == b"IEND":
+            break
+    if depth != 8 or interlace != 0 or color_type not in (2, 6):
+        raise ValueError("unsupported PNG format")
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    raw = zlib.decompress(idat)
+    rows = []
+    prev = bytearray(stride)
+    index = 0
+    for _ in range(height):
+        if index >= len(raw):
+            break
+        filter_type = raw[index]
+        index += 1
+        line = bytearray(raw[index:index + stride])
+        index += stride
+        if filter_type == 1:
+            for i in range(bpp, stride):
+                line[i] = (line[i] + line[i - bpp]) & 0xFF
+        elif filter_type == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 0xFF
+        elif filter_type == 3:
+            for i in range(stride):
+                left = line[i - bpp] if i >= bpp else 0
+                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif filter_type == 4:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa = abs(p - a)
+                pb = abs(p - b)
+                pc = abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 0xFF
+        rows.append(line)
+        prev = line
+    return width, height, bpp, rows
+
+
+def png_check(png_path, xml_path, width, height):
+    nodes = [n for n in onscreen(parse_nodes(xml_path), width, height)
+             if "ImageView" in n["class"]]
+    boxes = []
+    for node in sorted(nodes, key=lambda n: (n["y1"], n["x1"])):
+        if node["x2"] - node["x1"] >= 30 and node["y2"] - node["y1"] >= 30:
+            boxes.append((node["x1"], node["y1"], node["x2"], node["y2"]))
+    boxes = boxes[:3]
+    if not boxes:
+        print("no icon ImageView nodes found")
+        return 1
+    iw, ih, bpp, rows = load_png(png_path)
+    ok_all = True
+    for x1, y1, x2, y2 in boxes:
+        x1 = max(0, min(iw - 1, x1))
+        y1 = max(0, min(ih - 1, y1))
+        x2 = max(x1 + 1, min(iw, x2))
+        y2 = max(y1 + 1, min(ih, y2))
+        # Sample the local background just outside the icon (wallpaper + scrim)
+        # so the proof works on both dark and light wallpapers.
+        bg_samples = []
+        for sx, sy in ((x1 - 5, (y1 + y2) // 2), (x2 + 5, (y1 + y2) // 2),
+                       ((x1 + x2) // 2, y1 - 5), ((x1 + x2) // 2, y2 + 5)):
+            if 0 <= sx < iw and 0 <= sy < ih:
+                row = rows[sy]
+                offset = sx * bpp
+                r, g, b = row[offset], row[offset + 1], row[offset + 2]
+                bg_samples.append((r * 299 + g * 587 + b * 114) // 1000)
+        bg_lum = sum(bg_samples) // max(1, len(bg_samples))
+        bg_dark_ceiling = max(64, bg_lum + 45)
+        glyph_floor = max(190, bg_lum + 50)
+        bright = 0
+        background_like = 0
+        total = 0
+        for yy in range(y1, y2):
+            row = rows[yy]
+            offset = x1 * bpp
+            for _ in range(x1, x2):
+                r = row[offset]
+                g = row[offset + 1]
+                b = row[offset + 2]
+                offset += bpp
+                lum = (r * 299 + g * 587 + b * 114) // 1000
+                total += 1
+                if lum >= glyph_floor:
+                    bright += 1
+                if lum <= bg_dark_ceiling:
+                    background_like += 1
+        bw = x2 - x1
+        bh = y2 - y1
+        csize = max(2, min(bw, bh) // 8)
+        corner_background_like = 0
+        corner_total = 0
+        for cx, cy in ((x1, y1), (x2 - csize, y1), (x1, y2 - csize),
+                       (x2 - csize, y2 - csize)):
+            for yy in range(max(0, cy), min(ih, cy + csize)):
+                row = rows[yy]
+                offset = max(0, cx) * bpp
+                for _ in range(max(0, cx), min(iw, cx + csize)):
+                    r = row[offset]
+                    g = row[offset + 1]
+                    b = row[offset + 2]
+                    offset += bpp
+                    corner_total += 1
+                    lum = (r * 299 + g * 587 + b * 114) // 1000
+                    if lum <= bg_dark_ceiling:
+                        corner_background_like += 1
+        bg_ratio = background_like / max(1, total)
+        corner_ratio = corner_background_like / max(1, corner_total)
+        passed = bright >= 30 and corner_ratio >= 0.75 and bg_ratio >= 0.10
+        print("icon=[%d,%d][%d,%d] bright=%d bgLum=%d bgRatio=%.3f cornerBg=%.3f pass=%s"
+              % (x1, y1, x2, y2, bright, bg_lum, bg_ratio, corner_ratio, passed))
+        if not passed:
+            ok_all = False
+    return 0 if ok_all else 1
+
+
+def main():
+    command = sys.argv[1]
+    if command == "tap":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        mode, value = sys.argv[5], sys.argv[6]
+        index = int(sys.argv[7]) if len(sys.argv) > 7 else 0
+        matched = [n for n in onscreen(parse_nodes(xml), width, height)
+                   if matches(n, mode, value)]
+        matched.sort(key=lambda n: (n["y1"], n["x1"]))
+        if index >= len(matched):
+            return 1
+        x, y = center(matched[index])
+        print(x, y)
+        return 0
+    if command == "exists":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        mode, value = sys.argv[5], sys.argv[6]
+        for node in onscreen(parse_nodes(xml), width, height):
+            if matches(node, mode, value):
+                print("1")
+                return 0
+        print("0")
+        return 0
+    if command == "text_in":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        needle = sys.argv[5].lower()
+        for node in onscreen(parse_nodes(xml), width, height):
+            if needle in (node["text"] + " " + node["desc"]).lower():
+                print("1")
+                return 0
+        print("0")
+        return 0
+    if command == "tab_tap":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        label = sys.argv[5]
+        nodes = parse_nodes(xml)
+        visible = onscreen(nodes, width, height)
+        for node in visible:
+            if node["desc"] == "Category tab " + label or node["text"] == label:
+                x, y = center(node)
+                print("TAP", x, y)
+                return 0
+        tab_y = None
+        for node in nodes:
+            if node["desc"].startswith("Category tab") or node["text"] == "All":
+                cy = (node["y1"] + node["y2"]) // 2
+                if 0 < cy < height:
+                    tab_y = cy
+                    break
+        if tab_y is None:
+            return 1
+        print("SCROLL", tab_y)
+        return 0
+    if command == "edit_tap":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        index = int(sys.argv[5])
+        edits = [n for n in onscreen(parse_nodes(xml), width, height)
+                 if "EditText" in n["class"]]
+        edits.sort(key=lambda n: (n["y1"], n["x1"]))
+        if index >= len(edits):
+            return 1
+        x, y = center(edits[index])
+        print(x, y)
+        return 0
+    if command == "count_desc":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        desc = sys.argv[5]
+        count = len([n for n in onscreen(parse_nodes(xml), width, height)
+                     if n["desc"] == desc])
+        print(count)
+        return 0
+    if command == "pick_provider":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        nodes = [n for n in onscreen(parse_nodes(xml), width, height)
+                 if "TextView" in n["class"] and n["text"].strip()]
+        excluded = {"Add widget", "Cancel", "Widgets", "+ Add Widget", "+ Stack",
+                    "Widget stack"}
+        candidates = [n for n in nodes if n["text"].strip() not in excluded]
+        preferred = [n for n in candidates if "clock" in n["text"].lower()]
+        pool = preferred if preferred else candidates
+        if not pool:
+            return 1
+        pool.sort(key=lambda n: (n["y1"], n["x1"]))
+        x, y = center(pool[0])
+        print(x, y)
+        return 0
+    if command == "consent_action":
+        xml, width, height = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        skip_check = len(sys.argv) > 5 and sys.argv[5] == "button"
+        nodes = onscreen(parse_nodes(xml), width, height)
+        if not skip_check:
+            for node in nodes:
+                text = (node["text"] + " " + node["desc"]).lower()
+                if "always allow" in text:
+                    x, y = center(node)
+                    print("CHECK", x, y)
+                    return 0
+        for node in nodes:
+            text = node["text"].strip().lower()
+            if text in ("create", "allow", "allow access", "bind", "ok"):
+                x, y = center(node)
+                print("TAP", x, y)
+                return 0
+        print("NONE")
+        return 0
+    if command == "png_check":
+        return png_check(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PY
+}
+
+ui_helper() {
+    ensure_ui_helper
+    python3 -B "${QA_DIR}/ui_helper.py" "$@"
+}
+
+ui_text_in() {
+    local xml="$1"
+    local needle="$2"
+    local found=""
+    found="$(ui_helper text_in "$xml" "$VIEW_W" "$VIEW_H" "$needle" 2>/dev/null || true)"
+    [[ "$found" == "1" ]]
+}
+
+ui_tap_match() {
+    local mode="$1"
+    local value="$2"
+    local index="${3:-0}"
+    local xml=""
+    xml="$(check_dump_ui)" || return 1
+    local xy=""
+    xy="$(ui_helper tap "$xml" "$VIEW_W" "$VIEW_H" "$mode" "$value" "$index" 2>/dev/null)" || return 1
+    local tap_x tap_y
+    read -r tap_x tap_y <<<"$xy"
+    "$ADB" shell input tap "$tap_x" "$tap_y" >/dev/null 2>&1 || return 1
+    sleep 0.5
+    return 0
+}
+
+ui_type_edit() {
+    local edit_index="$1"
+    local value="$2"
+    local xml=""
+    xml="$(check_dump_ui)" || return 1
+    local xy=""
+    xy="$(ui_helper edit_tap "$xml" "$VIEW_W" "$VIEW_H" "$edit_index" 2>/dev/null)" || return 1
+    local tap_x tap_y
+    read -r tap_x tap_y <<<"$xy"
+    "$ADB" shell input tap "$tap_x" "$tap_y" >/dev/null 2>&1 || return 1
+    sleep 0.3
+    "$ADB" shell input text "$value" >/dev/null 2>&1 || return 1
+    sleep 0.3
+    return 0
+}
+
+tap_category_tab() {
+    local label="$1"
+    local attempt=0
+    while (( attempt < 8 )); do
+        local xml=""
+        xml="$(check_dump_ui)" || return 1
+        local action=""
+        action="$(ui_helper tab_tap "$xml" "$VIEW_W" "$VIEW_H" "$label" 2>/dev/null)" || return 1
+        local kind="" px="" py=""
+        read -r kind px py <<<"$action"
+        if [[ "$kind" == "TAP" ]]; then
+            "$ADB" shell input tap "$px" "$py" >/dev/null 2>&1 || return 1
+            sleep 0.8
+            return 0
+        fi
+        if (( attempt < 3 )); then
+            local start_x=$(( VIEW_W * 85 / 100 ))
+            local end_x=$(( VIEW_W * 15 / 100 ))
+            "$ADB" shell input swipe "$start_x" "$px" "$end_x" "$px" 300 \
+                >/dev/null 2>&1 || true
+        else
+            local start_x=$(( VIEW_W * 15 / 100 ))
+            local end_x=$(( VIEW_W * 85 / 100 ))
+            "$ADB" shell input swipe "$start_x" "$px" "$end_x" "$px" 300 \
+                >/dev/null 2>&1 || true
+        fi
+        sleep 0.8
+        attempt=$(( attempt + 1 ))
+    done
+    return 1
+}
+
+verify_frameless_icons() {
+    local xml=""
+    if ! xml="$(check_dump_ui)"; then
+        fail "Could not dump App Page hierarchy for frameless icon check."
+    fi
+    local shot="${QA_DIR}/frameless-apppage.png"
+    "$ADB" exec-out screencap -p > "$shot" 2>/dev/null \
+        || fail "Could not capture screenshot for frameless icon check."
+    local result=""
+    result="$(ui_helper png_check "$shot" "$xml" "$VIEW_W" "$VIEW_H" 2>&1)" \
+        || fail "Frameless icon pixel proof failed: ${result}"
+    log "Frameless icon pixel proof (App Page): ${result//$'\n'/ | }"
+}
+
+pin_dialog_coords() {
+    local xml="$1"
+    local which="$2"
+    if [[ "$which" == "edit0" ]]; then
+        ui_helper edit_tap "$xml" "$VIEW_W" "$VIEW_H" 0 2>/dev/null
+        return $?
+    fi
+    if [[ "$which" == "edit1" ]]; then
+        ui_helper edit_tap "$xml" "$VIEW_W" "$VIEW_H" 1 2>/dev/null
+        return $?
+    fi
+    ui_helper tap "$xml" "$VIEW_W" "$VIEW_H" text "$which" 0 2>/dev/null
+}
+
+leave_and_reopen_app_page_for_pin() {
+    # Back from App Page -> Home locks Hidden tab; swipe up empty center -> App Page.
+    "$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
+    sleep 0.6
+    "$ADB" shell input swipe "$(( VIEW_W / 2 ))" "$(( VIEW_H * 55 / 100 ))" \
+        "$(( VIEW_W / 2 ))" "$(( VIEW_H * 15 / 100 ))" 300 >/dev/null 2>&1 || true
+    sleep 0.8
+}
+
+verify_pin_flow() {
+    if ! tap_category_tab "Hidden"; then
+        fail "Could not reach Hidden Apps tab for PIN verification."
+    fi
+    sleep 0.5
+    local xml=""
+    xml="$(check_dump_ui)" || fail "Could not dump Hidden Apps PIN dialog."
+    if ui_text_in "$xml" "Set Hidden Apps PIN"; then
+        local e0="" e1="" set_xy=""
+        e0="$(pin_dialog_coords "$xml" edit0)" || fail "Missing PIN field 1."
+        e1="$(pin_dialog_coords "$xml" edit1)" || fail "Missing Confirm PIN field."
+        set_xy="$(pin_dialog_coords "$xml" "Set PIN")" || fail "Missing Set PIN button."
+        local x y
+        read -r x y <<<"$e0"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+        sleep 0.2; "$ADB" shell input text "2468" >/dev/null 2>&1; sleep 0.2
+        read -r x y <<<"$e1"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+        sleep 0.2; "$ADB" shell input text "2468" >/dev/null 2>&1; sleep 0.2
+        read -r x y <<<"$set_xy"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+        sleep 0.6
+        # Leave and re-enter App Page: lockHiddenTab must require PIN again.
+        leave_and_reopen_app_page_for_pin
+        tap_category_tab "Hidden" || fail "Could not re-open Hidden tab for PIN verify."
+        sleep 0.5
+        xml="$(check_dump_ui)" || fail "Could not dump Hidden Apps verify dialog."
+        if ! ui_text_in "$xml" "Enter your PIN"; then
+            fail "Hidden Apps verify dialog did not appear after leaving/re-entering App Page."
+        fi
+        e0="$(pin_dialog_coords "$xml" edit0)" || fail "Missing PIN field on verify dialog."
+        local verify_xy=""
+        verify_xy="$(pin_dialog_coords "$xml" "Verify")" || fail "Missing Verify button."
+        read -r x y <<<"$e0"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+        sleep 0.2; "$ADB" shell input text "2468" >/dev/null 2>&1; sleep 0.2
+        read -r x y <<<"$verify_xy"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+        sleep 0.6
+        xml="$(check_dump_ui)" || fail "Could not dump App Page after PIN verify."
+        if ui_text_in "$xml" "Enter your PIN"; then
+            fail "Correct Hidden Apps PIN did not unlock Hidden tab."
+        fi
+        # Lock again via page leave/re-enter, then drive 5 wrong attempts with cached coords.
+        leave_and_reopen_app_page_for_pin
+        tap_category_tab "Hidden" || fail "Could not open Hidden verify dialog for lockout test."
+        sleep 0.5
+        xml="$(check_dump_ui)" || fail "Could not dump Hidden verify dialog for lockout test."
+        e0="$(pin_dialog_coords "$xml" edit0)" || fail "Missing PIN field for lockout test."
+        verify_xy="$(pin_dialog_coords "$xml" "Verify")" || fail "Missing Verify button for lockout test."
+        local cancel_xy=""
+        cancel_xy="$(pin_dialog_coords "$xml" "Cancel")" || fail "Missing Cancel button."
+        local attempt=1
+        while (( attempt <= 5 )); do
+            read -r x y <<<"$e0"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+            sleep 0.15; "$ADB" shell input text "0000" >/dev/null 2>&1; sleep 0.15
+            read -r x y <<<"$verify_xy"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1
+            sleep 0.4
+            attempt=$(( attempt + 1 ))
+        done
+        xml="$(check_dump_ui)" || fail "Could not dump lockout notice after 5 wrong PINs."
+        if ! ui_text_in "$xml" "Too many attempts"; then
+            fail "Hidden Apps PIN lockout notice did not appear after 5 wrong attempts."
+        fi
+        read -r x y <<<"$cancel_xy"; "$ADB" shell input tap "$x" "$y" >/dev/null 2>&1 || true
+        sleep 0.4
+        log "Hidden Apps PIN set/lock-on-leave/verify/lockout-after-5-failures verified."
+    else
+        if ui_text_in "$xml" "Enter your PIN"; then
+            log "Hidden Apps PIN already configured; dismissing verify prompt without mutating user PIN."
+            ui_tap_match text "Cancel" || true
+            sleep 0.3
+        else
+            fail "Hidden Apps tab did not show Set PIN or Verify dialog."
+        fi
+    fi
+}
+
+verify_widget_flow() {
+    # Assumes current page is Home; swipes right to Widget Page, exercises
+    # add-cancel, add (with bind consent if shown), and remove.
+    local swipe_y=$(( VIEW_H * 45 / 100 ))
+    "$ADB" shell input swipe "$(( VIEW_W * 20 / 100 ))" "$swipe_y" \
+        "$(( VIEW_W * 80 / 100 ))" "$swipe_y" 300 >/dev/null 2>&1 || true
+    sleep 1
+    local xml=""
+    xml="$(check_dump_ui)" || fail "Could not dump Widget Page."
+    if ! ui_text_in "$xml" "Widgets"; then
+        fail "Widget Page not reachable by swiping right from Home."
+    fi
+    local before_stacks=""
+    before_stacks="$(ui_helper count_desc "$xml" "$VIEW_W" "$VIEW_H" "Widget stack")"
+    # Cancel path from provider picker.
+    ui_tap_match text "+ Add Widget" || fail "Could not open Add Widget picker."
+    sleep 0.5
+    xml="$(check_dump_ui)" || fail "Could not dump Add Widget picker."
+    if ! ui_text_in "$xml" "Add widget"; then
+        fail "Add Widget picker dialog did not appear."
+    fi
+    ui_tap_match text "Cancel" || fail "Could not cancel Add Widget picker."
+    sleep 0.5
+    xml="$(check_dump_ui)" || fail "Could not dump Widget Page after picker cancel."
+    local after_cancel_stacks=""
+    after_cancel_stacks="$(ui_helper count_desc "$xml" "$VIEW_W" "$VIEW_H" "Widget stack")"
+    if [[ "$after_cancel_stacks" != "$before_stacks" ]]; then
+        fail "Widget picker Cancel leaked a widget stack (${before_stacks} -> ${after_cancel_stacks})."
+    fi
+    # Select a provider; handle ACTION_APPWIDGET_BIND consent if presented.
+    ui_tap_match text "+ Add Widget" || fail "Could not re-open Add Widget picker."
+    sleep 0.5
+    xml="$(check_dump_ui)" || fail "Could not dump Add Widget picker for selection."
+    local proxy=""
+    proxy="$(ui_helper pick_provider "$xml" "$VIEW_W" "$VIEW_H" 2>/dev/null)" \
+        || fail "No widget provider rows found in Add Widget picker."
+    local px py
+    read -r px py <<<"$proxy"
+    "$ADB" shell input tap "$px" "$py" >/dev/null 2>&1 || fail "Could not tap widget provider."
+    sleep 1.2
+    xml="$(check_dump_ui)" || true
+    if [[ -n "$xml" ]] && ui_text_in "$xml" "Always allow"; then
+        local consent=""
+        consent="$(ui_helper consent_action "$xml" "$VIEW_W" "$VIEW_H" 2>/dev/null || true)"
+        local ckind cx cy
+        read -r ckind cx cy <<<"$consent"
+        if [[ "$ckind" == "CHECK" ]]; then
+            "$ADB" shell input tap "$cx" "$cy" >/dev/null 2>&1 || true
+            sleep 0.4
+            xml="$(check_dump_ui)" || true
+            consent="$(ui_helper consent_action "$xml" "$VIEW_W" "$VIEW_H" button 2>/dev/null || true)"
+            read -r ckind cx cy <<<"$consent"
+        fi
+        if [[ "$ckind" == "TAP" ]]; then
+            "$ADB" shell input tap "$cx" "$cy" >/dev/null 2>&1 || true
+            sleep 1.5
+        fi
+    fi
+    sleep 1
+    xml="$(check_dump_ui)" || fail "Could not dump Widget Page after adding widget."
+    local after_add_stacks=""
+    after_add_stacks="$(ui_helper count_desc "$xml" "$VIEW_W" "$VIEW_H" "Widget stack")"
+    if (( after_add_stacks <= before_stacks )); then
+        fail "Widget add flow did not produce a new Widget stack (${before_stacks} -> ${after_add_stacks})."
+    fi
+    # Remove the newly added stack via its Remove button.
+    if ui_helper exists "$xml" "$VIEW_W" "$VIEW_H" text "Remove" | grep -q '^1$'; then
+        ui_tap_match text "Remove" || fail "Could not tap Remove on widget stack."
+        sleep 1
+    else
+        fail "Widget stack Remove button missing after add."
+    fi
+    xml="$(check_dump_ui)" || fail "Could not dump Widget Page after removing widget."
+    local after_remove_stacks=""
+    after_remove_stacks="$(ui_helper count_desc "$xml" "$VIEW_W" "$VIEW_H" "Widget stack")"
+    if (( after_remove_stacks >= after_add_stacks )); then
+        fail "Widget remove flow did not delete the stack (${after_add_stacks} -> ${after_remove_stacks})."
+    fi
+    log "Widget add/cancel/remove flow verified (${before_stacks}->${after_add_stacks}->${after_remove_stacks})."
+    # Return to Home Page via predictive back.
+    "$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
+    sleep 1
 }
 
 verify_home_ui() {
@@ -517,39 +1150,13 @@ if "= 5" not in joined or not has_calc_desc:
 sys.exit(0)
 PY
 
-    # Close overlay via its Close pill, Back to Home, then Back on clean Home must not exit.
-    local close_xy=""
-    if close_xy="$(python3 - "$calc_xml" "$VIEW_W" "$VIEW_H" <<'PY'
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-xml_path, view_w, view_h = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-try:
-    root = ET.parse(xml_path).getroot()
-except Exception:
-    sys.exit(2)
-for node in root.iter("node"):
-    desc = node.attrib.get("content-desc", "") or ""
-    text = node.attrib.get("text", "") or ""
-    if desc != "Close search overlay" and text != "Close":
-        continue
-    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
-    if not match:
-        continue
-    x1, y1, x2, y2 = (int(value) for value in match.groups())
-    if x2 <= x1 or y2 <= y1 or x1 >= view_w or y1 >= view_h:
-        continue
-    print((x1 + x2) // 2, (y1 + y2) // 2)
-    sys.exit(0)
-sys.exit(1)
-PY
-)"; then
-        local CLOSE_X CLOSE_Y
-        read -r CLOSE_X CLOSE_Y <<<"$close_xy"
-        "$ADB" shell input tap "$CLOSE_X" "$CLOSE_Y" >/dev/null 2>&1 || true
+    # Close overlay via its Close pill; verify frameless icons + Hidden PIN on App Page.
+    if ! ui_tap_match desc "Close search overlay"; then
+        ui_tap_match text "Close" || true
     fi
-    sleep 1
+    sleep 0.8
+    verify_frameless_icons
+    verify_pin_flow
     "$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
     sleep 1
     local back_home_xml=""
@@ -577,6 +1184,7 @@ if "home page" not in lowered or not has_clock or "search" not in lowered:
     sys.exit(1)
 sys.exit(0)
 PY
+    verify_widget_flow
     "$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
     sleep 1
     local resumed=""
@@ -778,6 +1386,77 @@ PY
     if api_supported "not-a-number"; then
         fail "self-test: non-numeric API accepted."
     fi
+
+    # v2.0.0 capability/gate tier fixtures (API 31-37).
+    local sdk=31
+    for sdk in 31 32 33 34 35 36 37; do
+        if (( sdk >= 33 )); then
+            api_supports_photo_picker "$sdk" \
+                || fail "self-test: photo picker should be supported at API ${sdk}."
+            api_supports_native_monochrome "$sdk" \
+                || fail "self-test: native monochrome should be supported at API ${sdk}."
+            api_supports_predictive_back "$sdk" \
+                || fail "self-test: predictive back should be supported at API ${sdk}."
+        else
+            if api_supports_photo_picker "$sdk"; then
+                fail "self-test: photo picker accepted below API 33 (${sdk})."
+            fi
+            if api_supports_native_monochrome "$sdk"; then
+                fail "self-test: native monochrome accepted below API 33 (${sdk})."
+            fi
+            if api_supports_predictive_back "$sdk"; then
+                fail "self-test: predictive back accepted below API 33 (${sdk})."
+            fi
+        fi
+        api_supports_render_blur "$sdk" \
+            || fail "self-test: RenderEffect blur must be supported across API 31-37 (${sdk})."
+        api_supports_app_category "$sdk" \
+            || fail "self-test: app category must be supported across API 31-37 (${sdk})."
+    done
+    for sdk in 31 32 33 34; do
+        if api_requires_edge_to_edge "$sdk" 36; then
+            fail "self-test: edge-to-edge accepted below API 35 (${sdk})."
+        fi
+    done
+    if ! api_requires_edge_to_edge 35 35 || ! api_requires_edge_to_edge 36 36; then
+        fail "self-test: edge-to-edge rejected at API 35+/target 35+."
+    fi
+    if api_requires_edge_to_edge 34 36 || api_requires_edge_to_edge 36 34; then
+        fail "self-test: edge-to-edge accepted below API 35 on device or target."
+    fi
+    for sdk in 31 33 35; do
+        if api_requires_large_screen_resizability "$sdk" 36; then
+            fail "self-test: 600dp resizability accepted below API 36 (${sdk})."
+        fi
+    done
+    if ! api_requires_large_screen_resizability 36 36 \
+        || ! api_requires_large_screen_resizability 37 36; then
+        fail "self-test: 600dp resizability rejected at API 36+/target 36+."
+    fi
+    if api_requires_large_screen_resizability 36 35 \
+        || api_requires_large_screen_resizability 35 36; then
+        fail "self-test: 600dp resizability accepted below API 36 on device or target."
+    fi
+    for bad in "" "x" "0" "-1"; do
+        if api_supports_render_blur "$bad" || api_supports_photo_picker "$bad" \
+            || api_supports_native_monochrome "$bad" || api_requires_edge_to_edge "$bad" 36; then
+            fail "self-test: invalid API value '${bad}' accepted by v2 capability gate."
+        fi
+    done
+    if [[ "$(content_cap_dp)" != "600" ]]; then
+        fail "self-test: content column cap must be 600dp."
+    fi
+    if ! grep -q 'MAX_CONTENT_WIDTH_DP = 600f' \
+        "${ROOT_DIR}/app/src/main/java/com/monoui/app/ui/UiFactory.java"; then
+        fail "self-test: live UiFactory 600dp content cap anchor missing."
+    fi
+    local api_cap_src="${ROOT_DIR}/app/src/main/java/com/monoui/app/core/ApiCapabilities.java"
+    for method in supportsNativeMonochromeLayer supportsRenderEffectBlur \
+        supportsAppCategory supportsPredictiveBackApi supportsSystemPhotoPicker; do
+        if ! grep -q "$method" "$api_cap_src"; then
+            fail "self-test: live ApiCapabilities missing ${method}."
+        fi
+    done
     return 0
 }
 

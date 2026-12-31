@@ -40,6 +40,8 @@ public final class SlotEditorDialog {
         void onRequestAddPopupWidget(int slotId);
 
         void onOpenSlot(int slotId);
+
+        void onDeleteWidgetId(int appWidgetId);
     }
 
     private static final int SLOT_COUNT = 17;
@@ -218,6 +220,12 @@ public final class SlotEditorDialog {
     }
 
     private void updateSlot(LauncherConfigModels.HomeSlot updated) {
+        LauncherConfigModels.HomeSlot previous = currentSlot();
+        int oldWidgetId = previous.doubleTapWidgetId;
+        if (oldWidgetId >= 0 && oldWidgetId != updated.doubleTapWidgetId
+                && listener != null) {
+            listener.onDeleteWidgetId(oldWidgetId);
+        }
         persistSlot(updated);
         Listener current = listener;
         dismiss();
