@@ -23,10 +23,20 @@ public final class IconRenderMath {
     private static final int FNV_PRIME = 0x01000193;
 
     public enum IconVisualStyle {
+        FRAMELESS_AUTO("Frameless B&W"),
+        EXTERNAL_PACK("Icon Pack"),
+        NOIR_GLYPH("Noir Glyph"),
+        LEGACY_BOXED("Soft Plate"),
+        TEXT_ONLY("Text Only"),
+        /** @deprecated v1.3 storage alias kept for source compatibility; maps to FRAMELESS_AUTO. */
+        @Deprecated
         MONO_LIGHT("Light Mono"),
+        /** @deprecated v1.3 storage alias kept for source compatibility; maps to FRAMELESS_AUTO. */
+        @Deprecated
         MONO_DARK("Dark Plate"),
-        MONO_NOIR("Noir Contrast"),
-        TEXT_ONLY("Text Only");
+        /** @deprecated v1.3 storage alias kept for source compatibility; maps to NOIR_GLYPH. */
+        @Deprecated
+        MONO_NOIR("Noir Contrast");
 
         public final String label;
 
@@ -34,22 +44,110 @@ public final class IconRenderMath {
             this.label = label;
         }
 
-        /** Null-safe, case-insensitive lookup with MONO_LIGHT as the safe default. */
+        /**
+         * Null-safe, case-insensitive lookup with FRAMELESS_AUTO as the safe default.
+         * Legacy v1.3 names MONO_LIGHT/MONO_DARK migrate to FRAMELESS_AUTO and MONO_NOIR
+         * migrates to NOIR_GLYPH.
+         */
         public static IconVisualStyle fromString(String name) {
             if (name == null) {
-                return MONO_LIGHT;
+                return FRAMELESS_AUTO;
             }
             String normalized = name.trim();
-            for (IconVisualStyle style : values()) {
+            if (normalized.isEmpty()) {
+                return FRAMELESS_AUTO;
+            }
+            if (normalized.equalsIgnoreCase("MONO_LIGHT")
+                    || normalized.equalsIgnoreCase("MONO_DARK")) {
+                return FRAMELESS_AUTO;
+            }
+            if (normalized.equalsIgnoreCase("MONO_NOIR")) {
+                return NOIR_GLYPH;
+            }
+            for (IconVisualStyle style : new IconVisualStyle[] {
+                    FRAMELESS_AUTO, EXTERNAL_PACK, NOIR_GLYPH, LEGACY_BOXED, TEXT_ONLY}) {
                 if (style.name().equalsIgnoreCase(normalized)) {
                     return style;
                 }
             }
-            return MONO_LIGHT;
+            return FRAMELESS_AUTO;
         }
     }
 
+    public enum IconShape {
+        FRAMELESS("Frameless"),
+        CIRCLE("Circle"),
+        SQUIRCLE("Squircle"),
+        ROUNDED("Rounded");
+
+        public final String label;
+
+        IconShape(String label) {
+            this.label = label;
+        }
+
+        /** Null-safe, case-insensitive lookup with FRAMELESS as the safe default. */
+        public static IconShape fromString(String name) {
+            if (name == null) {
+                return FRAMELESS;
+            }
+            String normalized = name.trim();
+            for (IconShape shape : values()) {
+                if (shape.name().equalsIgnoreCase(normalized)) {
+                    return shape;
+                }
+            }
+            return FRAMELESS;
+        }
+    }
+
+    public static final int MIN_ICON_SIZE_DP = 32;
+    public static final int MAX_ICON_SIZE_DP = 64;
+    public static final int MIN_ICON_SCALE_PERCENT = 50;
+    public static final int MAX_ICON_SCALE_PERCENT = 150;
+    private static final float BASE_OPTICAL_FILL_FRACTION = 0.80f;
+    private static final float MIN_OPTICAL_FILL_FRACTION = 0.50f;
+
     private IconRenderMath() {
+    }
+
+    /** Clamps the user-selectable icon size in dp to [32, 64]. */
+    public static int clampIconSizeDp(int dp) {
+        if (dp < MIN_ICON_SIZE_DP) {
+            return MIN_ICON_SIZE_DP;
+        }
+        if (dp > MAX_ICON_SIZE_DP) {
+            return MAX_ICON_SIZE_DP;
+        }
+        return dp;
+    }
+
+    /** Clamps the user-selectable optical glyph scale percent to [50, 150]. */
+    public static int clampIconScalePercent(int percent) {
+        if (percent < MIN_ICON_SCALE_PERCENT) {
+            return MIN_ICON_SCALE_PERCENT;
+        }
+        if (percent > MAX_ICON_SCALE_PERCENT) {
+            return MAX_ICON_SCALE_PERCENT;
+        }
+        return percent;
+    }
+
+    /**
+     * Returns the optical glyph fill fraction of the icon slot for a user scale
+     * multiplier (1.0 = default). Base fill is 0.80 (80% of the slot), clamped to
+     * [0.50, 1.00]; non-finite or non-positive multipliers fall back to 1.0.
+     */
+    public static float computeOpticalFillFraction(float userScale) {
+        float scale = (!Float.isFinite(userScale) || userScale <= 0f) ? 1.0f : userScale;
+        float fraction = BASE_OPTICAL_FILL_FRACTION * scale;
+        if (fraction < MIN_OPTICAL_FILL_FRACTION) {
+            return MIN_OPTICAL_FILL_FRACTION;
+        }
+        if (fraction > 1.0f) {
+            return 1.0f;
+        }
+        return fraction;
     }
 
     /**

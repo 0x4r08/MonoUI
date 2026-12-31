@@ -52,4 +52,19 @@ public final class ApiCapabilities {
     public static boolean enforcesLargeScreenResizability(int sdkInt, int targetSdk) {
         return sdkInt >= 36 && targetSdk >= 36;
     }
+
+    /** AdaptiveIconDrawable.getMonochrome() layer exists from Android 13 (API 33). */
+    public static boolean supportsNativeMonochromeLayer(int sdkInt) {
+        return sdkInt >= 33;
+    }
+
+    /** RenderEffect.createBlurEffect exists from Android 12 (API 31); always true here. */
+    public static boolean supportsRenderEffectBlur(int sdkInt) {
+        return sdkInt >= 31;
+    }
+
+    /** ApplicationInfo.category exists from Android 8 (API 26); always true on API 31-37. */
+    public static boolean supportsAppCategory(int sdkInt) {
+        return sdkInt >= 26;
+    }
 }

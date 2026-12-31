@@ -9,6 +9,7 @@ import static org.junit.Assert.fail;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -31,17 +32,116 @@ public class IconRenderMathTest {
 
     @Test
     public void iconVisualStylesHaveStableLabelsAndNames() {
-        assertEquals(4, IconRenderMath.IconVisualStyle.values().length);
-        assertEquals("Light Mono", IconRenderMath.IconVisualStyle.MONO_LIGHT.label);
-        assertEquals("Dark Plate", IconRenderMath.IconVisualStyle.MONO_DARK.label);
-        assertEquals("Noir Contrast", IconRenderMath.IconVisualStyle.MONO_NOIR.label);
+        assertEquals("Frameless B&W", IconRenderMath.IconVisualStyle.FRAMELESS_AUTO.label);
+        assertEquals("Icon Pack", IconRenderMath.IconVisualStyle.EXTERNAL_PACK.label);
+        assertEquals("Noir Glyph", IconRenderMath.IconVisualStyle.NOIR_GLYPH.label);
+        assertEquals("Soft Plate", IconRenderMath.IconVisualStyle.LEGACY_BOXED.label);
         assertEquals("Text Only", IconRenderMath.IconVisualStyle.TEXT_ONLY.label);
-        assertEquals(IconRenderMath.IconVisualStyle.MONO_DARK,
+
+        assertTrue(Arrays.asList(IconRenderMath.IconVisualStyle.values())
+            .containsAll(Arrays.asList(
+                IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+                IconRenderMath.IconVisualStyle.EXTERNAL_PACK,
+                IconRenderMath.IconVisualStyle.NOIR_GLYPH,
+                IconRenderMath.IconVisualStyle.LEGACY_BOXED,
+                IconRenderMath.IconVisualStyle.TEXT_ONLY)));
+
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+            IconRenderMath.IconVisualStyle.fromString("FRAMELESS_AUTO"));
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+            IconRenderMath.IconVisualStyle.fromString("frameless_auto"));
+        assertEquals(IconRenderMath.IconVisualStyle.EXTERNAL_PACK,
+            IconRenderMath.IconVisualStyle.fromString("external_pack"));
+        assertEquals(IconRenderMath.IconVisualStyle.NOIR_GLYPH,
+            IconRenderMath.IconVisualStyle.fromString("NOIR_GLYPH"));
+        assertEquals(IconRenderMath.IconVisualStyle.LEGACY_BOXED,
+            IconRenderMath.IconVisualStyle.fromString(" legacy_boxed "));
+        assertEquals(IconRenderMath.IconVisualStyle.TEXT_ONLY,
+            IconRenderMath.IconVisualStyle.fromString("text_only"));
+    }
+
+    @Test
+    public void legacyIconStyleAliasesMigrateToV2StylesAndUnknownIsFrameless() {
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+            IconRenderMath.IconVisualStyle.fromString("MONO_LIGHT"));
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+            IconRenderMath.IconVisualStyle.fromString("mono_light"));
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+            IconRenderMath.IconVisualStyle.fromString("MONO_DARK"));
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
             IconRenderMath.IconVisualStyle.fromString("mono_dark"));
-        assertEquals(IconRenderMath.IconVisualStyle.MONO_LIGHT,
+        assertEquals(IconRenderMath.IconVisualStyle.NOIR_GLYPH,
+            IconRenderMath.IconVisualStyle.fromString("MONO_NOIR"));
+        assertEquals(IconRenderMath.IconVisualStyle.NOIR_GLYPH,
+            IconRenderMath.IconVisualStyle.fromString("mono_noir"));
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
             IconRenderMath.IconVisualStyle.fromString("unknown"));
-        assertEquals(IconRenderMath.IconVisualStyle.MONO_LIGHT,
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
             IconRenderMath.IconVisualStyle.fromString(null));
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
+            IconRenderMath.IconVisualStyle.fromString(""));
+    }
+
+    @Test
+    public void iconShapesHaveStableLabelsAndNames() {
+        assertEquals(4, IconRenderMath.IconShape.values().length);
+        assertEquals("Frameless", IconRenderMath.IconShape.FRAMELESS.label);
+        assertEquals("Circle", IconRenderMath.IconShape.CIRCLE.label);
+        assertEquals("Squircle", IconRenderMath.IconShape.SQUIRCLE.label);
+        assertEquals("Rounded", IconRenderMath.IconShape.ROUNDED.label);
+        assertEquals(IconRenderMath.IconShape.CIRCLE,
+            IconRenderMath.IconShape.fromString("circle"));
+        assertEquals(IconRenderMath.IconShape.SQUIRCLE,
+            IconRenderMath.IconShape.fromString(" SQUIRCLE "));
+        assertEquals(IconRenderMath.IconShape.ROUNDED,
+            IconRenderMath.IconShape.fromString("Rounded"));
+        assertEquals(IconRenderMath.IconShape.FRAMELESS,
+            IconRenderMath.IconShape.fromString("unknown"));
+        assertEquals(IconRenderMath.IconShape.FRAMELESS,
+            IconRenderMath.IconShape.fromString(null));
+        assertEquals(IconRenderMath.IconShape.FRAMELESS,
+            IconRenderMath.IconShape.fromString(""));
+    }
+
+    @Test
+    public void clampIconSizeDpAndScalePercentClampBounds() {
+        assertEquals(32, IconRenderMath.clampIconSizeDp(Integer.MIN_VALUE));
+        assertEquals(32, IconRenderMath.clampIconSizeDp(-1));
+        assertEquals(32, IconRenderMath.clampIconSizeDp(0));
+        assertEquals(32, IconRenderMath.clampIconSizeDp(31));
+        assertEquals(32, IconRenderMath.clampIconSizeDp(32));
+        assertEquals(48, IconRenderMath.clampIconSizeDp(48));
+        assertEquals(64, IconRenderMath.clampIconSizeDp(64));
+        assertEquals(64, IconRenderMath.clampIconSizeDp(65));
+        assertEquals(64, IconRenderMath.clampIconSizeDp(Integer.MAX_VALUE));
+
+        assertEquals(50, IconRenderMath.clampIconScalePercent(Integer.MIN_VALUE));
+        assertEquals(50, IconRenderMath.clampIconScalePercent(-10));
+        assertEquals(50, IconRenderMath.clampIconScalePercent(0));
+        assertEquals(50, IconRenderMath.clampIconScalePercent(49));
+        assertEquals(50, IconRenderMath.clampIconScalePercent(50));
+        assertEquals(100, IconRenderMath.clampIconScalePercent(100));
+        assertEquals(150, IconRenderMath.clampIconScalePercent(150));
+        assertEquals(150, IconRenderMath.clampIconScalePercent(151));
+        assertEquals(150, IconRenderMath.clampIconScalePercent(Integer.MAX_VALUE));
+    }
+
+    @Test
+    public void computeOpticalFillFractionScalesAndClampsGracefully() {
+        assertEquals(0.80f, IconRenderMath.computeOpticalFillFraction(1.0f), 0.0001f);
+        assertEquals(0.60f, IconRenderMath.computeOpticalFillFraction(0.75f), 0.0001f);
+        assertEquals(0.50f, IconRenderMath.computeOpticalFillFraction(0.5f), 0.0001f);
+        assertEquals(1.00f, IconRenderMath.computeOpticalFillFraction(1.5f), 0.0001f);
+        assertEquals(1.00f, IconRenderMath.computeOpticalFillFraction(2.0f), 0.0001f);
+        assertEquals(0.80f, IconRenderMath.computeOpticalFillFraction(0f), 0.0001f);
+        assertEquals(0.80f, IconRenderMath.computeOpticalFillFraction(-1f), 0.0001f);
+        assertEquals(0.80f, IconRenderMath.computeOpticalFillFraction(Float.NaN), 0.0001f);
+        assertEquals(0.80f, IconRenderMath.computeOpticalFillFraction(Float.POSITIVE_INFINITY), 0.0001f);
+        for (float scale = 0.1f; scale <= 3.0f; scale += 0.1f) {
+            float fraction = IconRenderMath.computeOpticalFillFraction(scale);
+            assertTrue("fraction in [0.5, 1.0]: " + fraction,
+                fraction >= 0.5f && fraction <= 1.0f);
+        }
     }
 
     @Test

@@ -10,8 +10,10 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.Test;
@@ -243,5 +245,101 @@ public class AppCatalogFilterTest {
         assertEquals("", record.className);
         assertEquals("", record.label);
         assertEquals("/", record.componentKey);
+    }
+
+    @Test
+    public void appRecordCarriesCategoryIntWithLegacyDefaultMinusOne() {
+        assertEquals(-1, app("p", "c", "Label").categoryInt);
+        assertEquals(-1, new AppCatalogFilter.AppRecord("p", "c", "Label", "p/c").categoryInt);
+        AppCatalogFilter.AppRecord categorized =
+            new AppCatalogFilter.AppRecord("p", "c", "Label", 4);
+        assertEquals(4, categorized.categoryInt);
+        assertEquals("p/c", categorized.componentKey);
+        AppCatalogFilter.AppRecord negative =
+            new AppCatalogFilter.AppRecord("p", "c", "Label", -1);
+        assertEquals(-1, negative.categoryInt);
+        assertEquals(app("p", "c", "Label"), categorized);
+    }
+
+    @Test
+    public void filterByQueryWithHiddenKeysExcludesHiddenThenRanks() {
+        AppCatalogFilter.AppRecord alpha = app("p.hidden", "h", "Alpha");
+        AppCatalogFilter.AppRecord alphabet = app("p.visible", "a", "Alphabet");
+        AppCatalogFilter.AppRecord beta = app("p.visible", "b", "Beta");
+        List<AppCatalogFilter.AppRecord> apps = Arrays.asList(alpha, alphabet, beta);
+        Set<String> hidden = new HashSet<>(Collections.singletonList(alpha.componentKey));
+
+        List<AppCatalogFilter.AppRecord> ranked =
+            AppCatalogFilter.filterByQuery(apps, "alpha", hidden);
+        assertEquals(Collections.singletonList("Alphabet"), labels(ranked));
+        assertEquals(Collections.singletonList("p.visible/a"), keys(ranked));
+
+        List<AppCatalogFilter.AppRecord> emptyQuery =
+            AppCatalogFilter.filterByQuery(apps, "   ", hidden);
+        assertEquals(Arrays.asList("Alphabet", "Beta"), labels(emptyQuery));
+
+        assertEquals(labels(AppCatalogFilter.filterByQuery(apps, "alpha")),
+            labels(AppCatalogFilter.filterByQuery(apps, "alpha", null)));
+        assertTrue(AppCatalogFilter.filterByQuery(null, "alpha", hidden).isEmpty());
+        assertTrue(AppCatalogFilter.filterByQuery(apps, null,
+            new HashSet<>(Arrays.asList(alpha.componentKey, alphabet.componentKey,
+                beta.componentKey))).isEmpty());
+    }
+
+    @Test
+    public void filterByCategoryUsesAutoCategorizationOverridesAndExcludesHidden() {
+        AppCatalogFilter.AppRecord whatsapp =
+            new AppCatalogFilter.AppRecord("com.whatsapp", "com.whatsapp.Main", "WhatsApp");
+        AppCatalogFilter.AppRecord zoom =
+            new AppCatalogFilter.AppRecord("com.zoom", "com.zoom.Main", "Zoom");
+        AppCatalogFilter.AppRecord chrome =
+            new AppCatalogFilter.AppRecord("com.android.chrome", "com.android.chrome.Main", "Chrome");
+        AppCatalogFilter.AppRecord settings =
+            new AppCatalogFilter.AppRecord("com.android.settings", "com.android.settings.Main", "Settings");
+        AppCatalogFilter.AppRecord minecraft =
+            new AppCatalogFilter.AppRecord("com.mojang.minecraftpe", "com.mojang.minecraftpe.Main",
+                "Minecraft", 0);
+        AppCatalogFilter.AppRecord custom =
+            new AppCatalogFilter.AppRecord("com.fam", "com.fam.Main", "FamApp");
+        AppCatalogFilter.AppRecord hiddenComms =
+            new AppCatalogFilter.AppRecord("com.hidden", "com.hidden.Main", "Hidden Phone");
+        List<AppCatalogFilter.AppRecord> apps = Arrays.asList(
+            whatsapp, zoom, chrome, settings, minecraft, custom, hiddenComms);
+
+        Map<String, String> overrides = new HashMap<>();
+        overrides.put(custom.componentKey, "custom_work");
+        overrides.put(zoom.componentKey, "media");
+        Set<String> hidden = new HashSet<>(Collections.singletonList(hiddenComms.componentKey));
+
+        assertEquals(Collections.singletonList("WhatsApp"),
+            labels(AppCatalogFilter.filterByCategory(apps, overrides, "communication", hidden)));
+        assertEquals(Collections.singletonList("Chrome"),
+            labels(AppCatalogFilter.filterByCategory(apps, overrides, "internet", hidden)));
+        assertEquals(Collections.singletonList("Minecraft"),
+            labels(AppCatalogFilter.filterByCategory(apps, overrides, "games", hidden)));
+        assertEquals(Collections.singletonList("Zoom"),
+            labels(AppCatalogFilter.filterByCategory(apps, overrides, "media", hidden)));
+        assertEquals(Collections.singletonList("Settings"),
+            labels(AppCatalogFilter.filterByCategory(apps, overrides, "settings", hidden)));
+        assertEquals(Collections.singletonList("FamApp"),
+            labels(AppCatalogFilter.filterByCategory(apps, overrides, "custom_work", hidden)));
+        assertTrue(AppCatalogFilter.filterByCategory(apps, overrides, "communication", null)
+            .contains(hiddenComms));
+        assertTrue(AppCatalogFilter.filterByCategory(apps, overrides, "unknown", hidden).isEmpty());
+        assertTrue(AppCatalogFilter.filterByCategory(apps, overrides, null, hidden).isEmpty());
+        assertTrue(AppCatalogFilter.filterByCategory(apps, overrides, "  ", hidden).isEmpty());
+        assertTrue(AppCatalogFilter.filterByCategory(null, overrides, "games", hidden).isEmpty());
+    }
+
+    @Test
+    public void categoryFilterWorksWithNullOverridesAndAlphabeticalOrder() {
+        AppCatalogFilter.AppRecord portal =
+            new AppCatalogFilter.AppRecord("com.example.app", "com.example.app.Main", "Example");
+        AppCatalogFilter.AppRecord calculator =
+            new AppCatalogFilter.AppRecord("com.android.calculator2", "com.android.calculator2.Main",
+                "Calculator");
+        List<AppCatalogFilter.AppRecord> apps = Arrays.asList(portal, calculator);
+        assertEquals(Arrays.asList("Calculator", "Example"),
+            labels(AppCatalogFilter.filterByCategory(apps, null, "utilities", null)));
     }
 }

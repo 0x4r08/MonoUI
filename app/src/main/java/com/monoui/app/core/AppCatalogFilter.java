@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -34,19 +35,26 @@ public final class AppCatalogFilter {
         public final String className;
         public final String label;
         public final String componentKey;
+        /** Android ApplicationInfo.category int, or -1 when unavailable/undefined. */
+        public final int categoryInt;
         private final String normalizedLabel;
 
         public AppRecord(String packageName, String className, String label) {
+            this(packageName, className, label, -1);
+        }
+
+        public AppRecord(String packageName, String className, String label, int categoryInt) {
             this.packageName = packageName != null ? packageName : "";
             this.className = className != null ? className : "";
             String safeLabel = label != null ? label : "";
             this.label = safeLabel;
             this.componentKey = this.packageName + "/" + this.className;
+            this.categoryInt = categoryInt;
             this.normalizedLabel = safeLabel.trim().toLowerCase(Locale.ROOT);
         }
 
         public AppRecord(String packageName, String className, String label, String componentKey) {
-            this(packageName, className, label);
+            this(packageName, className, label, -1);
             if (componentKey != null && !componentKey.equals(this.componentKey)) {
                 // Preserve the documented package/class format; callers should not inject arbitrary keys.
                 throw new IllegalArgumentException(
@@ -157,6 +165,58 @@ public final class AppCatalogFilter {
             result.add(match.record);
         }
         return result;
+    }
+
+    /**
+     * Hidden-aware query filter: excludes hidden component keys first, then applies
+     * the standard ranked search ordering.
+     */
+    public static List<AppRecord> filterByQuery(List<AppRecord> apps, String rawQuery,
+            Set<String> hiddenKeys) {
+        List<AppRecord> visible = new ArrayList<>();
+        if (apps != null) {
+            for (AppRecord app : apps) {
+                if (app == null) {
+                    continue;
+                }
+                if (hiddenKeys != null && hiddenKeys.contains(app.componentKey)) {
+                    continue;
+                }
+                visible.add(app);
+            }
+        }
+        return filterByQuery(visible, rawQuery);
+    }
+
+    /**
+     * Returns alphabetically sorted non-hidden apps whose resolved category id
+     * (override map first, then AppCategorizer heuristic/ApplicationInfo category)
+     * matches categoryId. Null/blank categoryId or null apps yields an empty list.
+     */
+    public static List<AppRecord> filterByCategory(List<AppRecord> apps,
+            Map<String, String> categoryByKey, String categoryId, Set<String> hiddenKeys) {
+        List<AppRecord> result = new ArrayList<>();
+        if (apps == null || categoryId == null) {
+            return result;
+        }
+        String target = categoryId.trim();
+        if (target.isEmpty()) {
+            return result;
+        }
+        for (AppRecord app : apps) {
+            if (app == null) {
+                continue;
+            }
+            if (hiddenKeys != null && hiddenKeys.contains(app.componentKey)) {
+                continue;
+            }
+            String resolved = AppCategorizer.resolveCategoryId(
+                app.categoryInt, app.packageName, app.label, app.componentKey, categoryByKey);
+            if (resolved != null && resolved.trim().equalsIgnoreCase(target)) {
+                result.add(app);
+            }
+        }
+        return sortAlphabetically(result);
     }
 
     private static int matchRank(String normalizedLabel, String query) {

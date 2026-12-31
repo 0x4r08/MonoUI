@@ -294,6 +294,15 @@ public final class WallpaperMath {
         return Math.round(clamped * (float) ARGB_ALPHA_MAX / 100f);
     }
 
+    /**
+     * Clamps the wallpaper blur percentage to [0, 100] and maps it linearly to a
+     * RenderEffect blur radius in [0f, 32f] pixels.
+     */
+    public static float clampBlurRadius(int percent) {
+        int clamped = Math.max(0, Math.min(100, percent));
+        return clamped * 32f / 100f;
+    }
+
     private static int clampChannel(int value) {
         if (value < 0) {
             return 0;

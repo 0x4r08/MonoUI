@@ -490,4 +490,34 @@ public class WallpaperMathTest {
             previous = alpha;
         }
     }
+
+    @Test
+    public void clampBlurRadiusMapsPercentLinearlyToZeroThrough32() {
+        assertEquals(0f, WallpaperMath.clampBlurRadius(-5), 0f);
+        assertEquals(0f, WallpaperMath.clampBlurRadius(0), 0f);
+        assertEquals(8f, WallpaperMath.clampBlurRadius(25), 0.0001f);
+        assertEquals(16f, WallpaperMath.clampBlurRadius(50), 0.0001f);
+        assertEquals(24f, WallpaperMath.clampBlurRadius(75), 0.0001f);
+        assertEquals(32f, WallpaperMath.clampBlurRadius(100), 0f);
+        assertEquals(32f, WallpaperMath.clampBlurRadius(250), 0f);
+        assertEquals(0f, WallpaperMath.clampBlurRadius(Integer.MIN_VALUE), 0f);
+        assertEquals(32f, WallpaperMath.clampBlurRadius(Integer.MAX_VALUE), 0f);
+        float previous = -1f;
+        for (int percent = -10; percent <= 110; percent++) {
+            float radius = WallpaperMath.clampBlurRadius(percent);
+            assertTrue("radius in [0,32]: " + radius, radius >= 0f && radius <= 32f);
+            assertTrue("monotonic at " + percent, radius >= previous);
+            previous = radius;
+        }
+    }
+
+    @Test
+    public void clampBlurRadiusMatchesHomeLayoutMathContract() {
+        int[] samples = {-1, 0, 10, 33, 50, 99, 100, 101, 500};
+        for (int percent : samples) {
+            assertEquals("percent=" + percent,
+                HomeLayoutMath.clampBlurRadius(percent),
+                WallpaperMath.clampBlurRadius(percent), 0f);
+        }
+    }
 }

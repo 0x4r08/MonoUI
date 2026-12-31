@@ -36,7 +36,29 @@ public class ApiCapabilitiesTest {
                 ApiCapabilities.supportsWallpaperColorHints(sdk));
             assertEquals("role home sdk=" + sdk, sdk >= 29,
                 ApiCapabilities.supportsRoleHome(sdk));
+            assertEquals("native monochrome layer sdk=" + sdk, sdk >= 33,
+                ApiCapabilities.supportsNativeMonochromeLayer(sdk));
+            assertEquals("render effect blur sdk=" + sdk, sdk >= 31,
+                ApiCapabilities.supportsRenderEffectBlur(sdk));
+            assertEquals("app category sdk=" + sdk, sdk >= 26,
+                ApiCapabilities.supportsAppCategory(sdk));
         }
+    }
+
+    @Test
+    public void v2CapabilityBoundariesAreExact() {
+        assertFalse(ApiCapabilities.supportsNativeMonochromeLayer(31));
+        assertFalse(ApiCapabilities.supportsNativeMonochromeLayer(32));
+        assertTrue(ApiCapabilities.supportsNativeMonochromeLayer(33));
+        assertTrue(ApiCapabilities.supportsNativeMonochromeLayer(37));
+
+        assertFalse(ApiCapabilities.supportsRenderEffectBlur(30));
+        assertTrue(ApiCapabilities.supportsRenderEffectBlur(31));
+        assertTrue(ApiCapabilities.supportsRenderEffectBlur(37));
+
+        assertFalse(ApiCapabilities.supportsAppCategory(25));
+        assertTrue(ApiCapabilities.supportsAppCategory(26));
+        assertTrue(ApiCapabilities.supportsAppCategory(31));
     }
 
     @Test
