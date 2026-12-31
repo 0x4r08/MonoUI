@@ -1,6 +1,7 @@
-# MonoUI R8 keep rules.
+# MonoUI v2.0.0 R8 keep rules.
 # The manifest declares these components, and Android invokes their entry points
-# by reflection/framework callbacks. Keep them and their lifecycle methods intact.
+# by reflection/framework callbacks. Keep them and their lifecycle methods intact,
+# including AppWidget/launcher callback entry points used by v2.0.0.
 
 # MainActivity: launcher entry point and lifecycle callbacks.
 -keep class com.monoui.app.MainActivity { *; }

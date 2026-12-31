@@ -20,6 +20,29 @@
         <intent>
             <action android:name="android.provider.action.PICK_IMAGES" />
         </intent>
+        <!-- Standard launcher icon-pack discovery actions (no QUERY_ALL_PACKAGES). -->
+        <intent>
+            <action android:name="org.adw.launcher.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="org.adw.launcher.icons.ACTION_PICK_ICON" />
+        </intent>
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.teslacoilsw.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.anddoes.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.gau.go.launcherex.theme" />
+        </intent>
+        <intent>
+            <action android:name="net.oneplus.launcher.icons.ICONPACK" />
+        </intent>
+        <package android:name="ginlemon.iconpackstudio" />
         <package android:name="com.google.android.apps.wallpaper" />
         <package android:name="com.android.wallpaper" />
         <package android:name="com.motorola.personalize" />
