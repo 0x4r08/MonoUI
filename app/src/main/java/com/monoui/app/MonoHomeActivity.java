@@ -2,42 +2,32 @@ package com.monoui.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.AlarmManager;
+import android.app.Dialog;
+import android.appwidget.AppWidgetHostView;
+import android.appwidget.AppWidgetProviderInfo;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.text.Editable;
-import android.text.InputType;
-import android.text.TextUtils;
-import android.text.TextWatcher;
-import android.text.format.DateFormat;
-import android.util.TypedValue;
-import android.view.GestureDetector;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.AbsListView;
-import android.widget.BaseAdapter;
-import android.widget.EditText;
+import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
-import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -46,103 +36,101 @@ import android.window.OnBackInvokedDispatcher;
 
 import com.monoui.app.core.AppCatalog;
 import com.monoui.app.core.AppCatalogFilter;
+import com.monoui.app.core.AppCategorizer;
+import com.monoui.app.core.HomeLayoutMath;
 import com.monoui.app.core.IconGrayscaleRenderer;
 import com.monoui.app.core.IconRenderMath;
+import com.monoui.app.core.LauncherConfigModels;
 import com.monoui.app.core.MonoPreferences;
-import com.monoui.app.core.ShortcutPinHelper;
-import com.monoui.app.core.SystemSettingsNavigator;
+import com.monoui.app.core.WallpaperBlurHelper;
 import com.monoui.app.core.WallpaperMath;
+import com.monoui.app.core.WidgetHostController;
+import com.monoui.app.ui.CategoryAppPageView;
+import com.monoui.app.ui.FolderPopupDialog;
+import com.monoui.app.ui.HomePageView;
+import com.monoui.app.ui.SearchCalcOverlayView;
+import com.monoui.app.ui.SlotEditorDialog;
+import com.monoui.app.ui.SnapPageLayout;
 import com.monoui.app.ui.UiFactory;
+import com.monoui.app.ui.WidgetPageView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
- * B&W Home launcher: translucent AMOLED scrim over the real wallpaper, minimalist
- * TextClock, favorites dock (icons or stacked text), swipe-up app drawer with live
- * search, favorites cap of six, optional pinned B&W shortcuts, and predictive back
- * that always consumes back without finishing the HOME activity.
+ * Smart Launcher 6 style B&W Home: scrim/blur over the live wallpaper, optional
+ * Widget Page, LEFT_RAIL Home page, auto-categorized App page with PIN-hidden
+ * apps, search + offline calculator overlay, AppWidgetHost widgets/stacks/popup
+ * dialogs, folders, edit mode, and predictive back that never finishes Home.
  */
 public class MonoHomeActivity extends Activity {
 
-    private static final float SECTION_MARGIN_DP = 8f;
-    private static final float CLOCK_TOP_DP = 64f;
-    private static final float CLOCK_TEXT_SP = 64f;
-    private static final float DATE_TEXT_SP = 14f;
-    private static final float SEARCH_HEIGHT_DP = 56f;
-    private static final float SEARCH_RADIUS_DP = 28f;
-    private static final float SEARCH_MARGIN_H_DP = 16f;
-    private static final float SEARCH_BOTTOM_DP = 20f;
-    private static final float DRAWER_PADDING_DP = 12f;
-    private static final float DRAWER_SEARCH_RADIUS_DP = 12f;
-    private static final float DRAWER_LIST_TOP_DP = 10f;
-    private static final float ICON_VIEW_DP = 40f;
-    private static final float ICON_TARGET_DP = 40f;
-    private static final float ROW_MIN_HEIGHT_DP = 56f;
-    private static final float DOCK_LABEL_SP = 11f;
-    private static final float DOCK_TEXT_SP = 18f;
-    private static final float SWIPE_DISTANCE_DP = 56f;
-    private static final float SWIPE_VELOCITY_DP = 150f;
-    private static final float HEADER_PADDING_TOP_DP = 14f;
-    private static final float HEADER_PADDING_BOTTOM_DP = 6f;
-    private static final float HEADER_PADDING_H_DP = 6f;
-    private static final float TEXT_PLACEHOLDER_RADIUS_DP = 12f;
-    private static final float PLACEHOLDER_STROKE_DP = 1f;
-
-    private static final int TYPE_HEADER = 0;
-    private static final int TYPE_APP = 1;
-    private static final int MAX_FAVORITES = AppCatalogFilter.MAX_FAVORITES;
-    private static final int SCRIM_COLOR_MAX = 85;
-    private static final int SCRIM_MIN = 0;
+    private static final int REQ_BIND = 6101;
+    private static final int REQ_CONFIGURE = 6102;
+    private static final int TARGET_NONE = -1;
+    private static final int TARGET_NEW_STACK = 0;
+    private static final int TARGET_ADD_TO_STACK = 1;
+    private static final int TARGET_HEADER = 2;
+    private static final int TARGET_SLOT_POPUP = 3;
+    private static final int SLOT_COUNT = 17;
+    private static final String STATE_PAGE_ID = "state_page_id";
+    private static final String STATE_EDIT_MODE = "state_edit_mode";
 
     private MonoPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener preferenceListener;
     private AppCatalog appCatalog;
     private IconGrayscaleRenderer iconRenderer;
-    private Handler mainHandler;
-    private GestureDetector gestureDetector;
-    private OnBackInvokedCallback backCallback;
-    private boolean destroyed;
-
-    private List<AppCatalogFilter.AppRecord> allApps = new ArrayList<>();
-    private final Map<String, AppCatalogFilter.AppRecord> appByKey = new HashMap<>();
-    private List<AppCatalogFilter.AppRecord> filteredApps = new ArrayList<>();
-    private final List<Row> rows = new ArrayList<>();
-    private List<String> favoriteKeys = new ArrayList<>();
-    private boolean catalogLoaded;
-    private IconRenderMath.IconVisualStyle iconStyle = IconRenderMath.IconVisualStyle.MONO_LIGHT;
-    private boolean showClock = true;
-    private boolean autoLaunchSingleMatch;
-    private int scrimPercent = 45;
-    private int iconPx;
-    private float swipeDistancePx;
-    private float swipeVelocityPx;
-
-    private boolean drawerOpen;
-    private boolean isUpdatingSearch;
-    private boolean autoLaunchInFlight;
-    private boolean isSavingFavorites;
-    private String currentQuery = "";
+    private WidgetHostController widgetController;
 
     private FrameLayout root;
     private View scrimView;
     private FrameLayout insetsHost;
-    private FrameLayout homeColumn;
-    private FrameLayout drawerLayer;
-    private LinearLayout drawerColumn;
-    private LinearLayout dockContainer;
-    private View clockGroup;
-    private TextView dateLine;
-    private EditText searchInput;
-    private ListView appList;
-    private TextView emptyView;
-    private DrawerAdapter drawerAdapter;
-    private AlertDialog activeDialog;
-    private final List<ImageView> dockIconViews = new ArrayList<>();
+    private FrameLayout contentHost;
+    private SnapPageLayout snapPageLayout;
+    private HomePageView homePageView;
+    private CategoryAppPageView appPageView;
+    private WidgetPageView widgetPageView;
+    private SearchCalcOverlayView searchOverlay;
+
+    private List<AppCatalogFilter.AppRecord> allApps = new ArrayList<>();
+    private final Map<String, AppCatalogFilter.AppRecord> appByKey = new HashMap<>();
+    private final Set<String> installedKeys = new HashSet<>();
+    private IconRenderMath.IconVisualStyle iconStyle = IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
+    private int iconPx;
+    private int iconTint = IconGrayscaleRenderer.TINT_WHITE;
+    private boolean editMode;
+    private boolean destroyed;
+    private boolean alarmReceiverRegistered;
+    private Consumer<Boolean> blurEnabledListener;
+    private OnBackInvokedCallback backCallback;
+
+    private AppWidgetHostView headerHostView;
+    private int displayedHeaderWidgetId = -2;
+
+    private Dialog activeDialog;
+    private Dialog activePopupWidgetDialog;
+    private FolderPopupDialog activeFolderDialog;
+    private SlotEditorDialog activeSlotEditorDialog;
+
+    private int pendingTarget = TARGET_NONE;
+    private String pendingStackId = "";
+    private int pendingSlotId = -1;
+    private int pendingAllocatedWidgetId = -1;
+    private int stackCounter;
+
+    private final BroadcastReceiver alarmReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refreshAlarmUi();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -152,22 +140,16 @@ public class MonoHomeActivity extends Activity {
         }
         destroyed = false;
         preferences = new MonoPreferences(this);
-        mainHandler = new Handler(Looper.getMainLooper());
-        iconStyle = preferences.getIconStyle();
-        showClock = preferences.getShowClock();
-        autoLaunchSingleMatch = preferences.getAutoLaunchSingleMatch();
-        scrimPercent = preferences.getHomeScrimPercent();
-        favoriteKeys = preferences.getFavoriteKeys();
-        iconPx = IconRenderMath.computeIconPixelSize(
-            getResources().getDisplayMetrics().density, ICON_TARGET_DP);
-        swipeDistancePx = UiFactory.dp(this, SWIPE_DISTANCE_DP);
-        swipeVelocityPx = UiFactory.dp(this, SWIPE_VELOCITY_DP);
+        widgetController = new WidgetHostController(this);
         iconRenderer = new IconGrayscaleRenderer(this);
+        iconStyle = preferences.getIconStyle();
+        iconPx = IconRenderMath.computeIconPixelSize(
+            getResources().getDisplayMetrics().density, preferences.getIconSizeDp());
+        iconTint = computeTint();
 
         buildUi();
         setContentView(root);
         installInsets();
-        buildGestureDetector();
         registerBackCallback();
         registerPreferenceListener();
 
@@ -179,12 +161,30 @@ public class MonoHomeActivity extends Activity {
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }
 
-        refreshDateLine();
-        updateScrimColor();
-        updateClockVisibility();
-        updateColumnWidths();
-        rebuildDock();
-        refreshDrawerData();
+        applyRendererConfig();
+        refreshHomeData();
+        refreshCategoryData();
+        refreshSearchCatalog();
+        refreshWidgetPage();
+        refreshHeaderWidget(true);
+        refreshAlarmUi();
+        applyScrim();
+        applyBlur();
+        applyImmersiveMode();
+        updateContentWidth();
+
+        if (savedInstanceState != null) {
+            editMode = savedInstanceState.getBoolean(STATE_EDIT_MODE, false);
+            if (homePageView != null) {
+                homePageView.setEditMode(editMode);
+            }
+            String savedPage = savedInstanceState.getString(STATE_PAGE_ID);
+            HomeLayoutMath.PageId restored = parsePageId(savedPage);
+            if (restored != null && !(restored == HomeLayoutMath.PageId.WIDGETS
+                    && !preferences.getShowWidgetPage())) {
+                snapPageLayout.setCurrentPage(restored, false);
+            }
+        }
 
         appCatalog = new AppCatalog(this, new AppCatalog.Listener() {
             @Override
@@ -194,9 +194,20 @@ public class MonoHomeActivity extends Activity {
 
             @Override
             public void onCatalogLoadFailed() {
-                MonoHomeActivity.this.onCatalogLoadFailed();
+                // Retain last snapshot and existing slots unchanged.
             }
         });
+    }
+
+    private static HomeLayoutMath.PageId parsePageId(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return HomeLayoutMath.PageId.valueOf(raw);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -209,7 +220,7 @@ public class MonoHomeActivity extends Activity {
 
         scrimView = new View(this);
         scrimView.setBackgroundColor(Color.argb(
-            WallpaperMath.clampScrimAlpha(scrimPercent), 0, 0, 0));
+            WallpaperMath.clampScrimAlpha(preferences.getHomeScrimPercent()), 0, 0, 0));
         root.addView(scrimView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -217,243 +228,185 @@ public class MonoHomeActivity extends Activity {
         root.addView(insetsHost, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         insetsHost.addOnLayoutChangeListener((view, left, top, right, bottom,
-                oldLeft, oldTop, oldRight, oldBottom) -> updateColumnWidths());
+                oldLeft, oldTop, oldRight, oldBottom) -> updateContentWidth());
 
-        homeColumn = new FrameLayout(this);
-        FrameLayout.LayoutParams homeParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        homeParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        homeColumn.setLayoutParams(homeParams);
+        contentHost = new FrameLayout(this);
+        FrameLayout.LayoutParams contentParams = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        contentHost.setLayoutParams(contentParams);
+        insetsHost.addView(contentHost);
 
-        TextView gearPill = UiFactory.actionPill(this, "\u22EE");
-        gearPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(this, 20f));
-        gearPill.setContentDescription("Open MonoUI Studio");
-        gearPill.setOnClickListener(view -> openStudio());
-        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        gearParams.gravity = Gravity.TOP | Gravity.END;
-        int gearMargin = UiFactory.dp(this, SECTION_MARGIN_DP);
-        gearParams.topMargin = gearMargin;
-        gearParams.setMarginEnd(gearMargin);
-        homeColumn.addView(gearPill, gearParams);
-
-        LinearLayout clockColumn = new LinearLayout(this);
-        clockColumn.setOrientation(LinearLayout.VERTICAL);
-        clockColumn.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        TextClock clock = new TextClock(this);
-        clock.setFormat12Hour("h:mm");
-        clock.setFormat24Hour("HH:mm");
-        clock.setTextColor(Color.WHITE);
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(this, CLOCK_TEXT_SP));
-        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        clock.setGravity(Gravity.CENTER);
-        clockColumn.addView(clock, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        dateLine = UiFactory.text(this, "", 0xD9FFFFFF, DATE_TEXT_SP, false);
-        dateLine.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dateParams.topMargin = UiFactory.dp(this, 2f);
-        dateLine.setLayoutParams(dateParams);
-        clockColumn.addView(dateLine);
-
-        FrameLayout.LayoutParams clockParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        clockParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        clockParams.topMargin = UiFactory.dp(this, CLOCK_TOP_DP);
-        clockGroup = clockColumn;
-        clockGroup.setLayoutParams(clockParams);
-        homeColumn.addView(clockGroup);
-
-        dockContainer = new LinearLayout(this);
-        dockContainer.setOrientation(LinearLayout.VERTICAL);
-        dockContainer.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        dockParams.gravity = Gravity.CENTER;
-        int dockMargin = UiFactory.dp(this, DRAWER_PADDING_DP);
-        dockParams.setMarginStart(dockMargin);
-        dockParams.setMarginEnd(dockMargin);
-        dockContainer.setLayoutParams(dockParams);
-        homeColumn.addView(dockContainer);
-
-        LinearLayout searchPill = new LinearLayout(this);
-        searchPill.setOrientation(LinearLayout.HORIZONTAL);
-        searchPill.setGravity(Gravity.CENTER_VERTICAL);
-        searchPill.setMinimumHeight(UiFactory.dp(this, SEARCH_HEIGHT_DP));
-        searchPill.setBackground(UiFactory.roundedStroke(
-            this, 0xCC111111, 0xFF3A3A3A, PLACEHOLDER_STROKE_DP, SEARCH_RADIUS_DP));
-        int searchPadH = UiFactory.dp(this, 20f);
-        int searchPadV = UiFactory.dp(this, 8f);
-        searchPill.setPadding(searchPadH, searchPadV, searchPadH, searchPadV);
-        searchPill.setClickable(true);
-        searchPill.setFocusable(true);
-        searchPill.setContentDescription("Search all apps");
-        searchPill.setOnClickListener(view -> openDrawer());
-
-        TextView searchLabel = UiFactory.text(this, "Search apps...", 0xD9FFFFFF, 15f, false);
-        searchLabel.setLayoutParams(new LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        searchLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        searchPill.addView(searchLabel);
-
-        TextView chevron = UiFactory.text(this, "\u2303", Color.WHITE, 18f, true);
-        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        searchPill.addView(chevron);
-
-        FrameLayout.LayoutParams searchParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        searchParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        int searchMargin = UiFactory.dp(this, SEARCH_MARGIN_H_DP);
-        searchParams.setMarginStart(searchMargin);
-        searchParams.setMarginEnd(searchMargin);
-        searchParams.bottomMargin = UiFactory.dp(this, SEARCH_BOTTOM_DP);
-        searchPill.setLayoutParams(searchParams);
-        homeColumn.addView(searchPill);
-        insetsHost.addView(homeColumn);
-
-        drawerLayer = new FrameLayout(this);
-        drawerLayer.setBackgroundColor(0xF2000000);
-        drawerLayer.setVisibility(View.GONE);
-        drawerLayer.setLayoutParams(new FrameLayout.LayoutParams(
+        snapPageLayout = new SnapPageLayout(this);
+        contentHost.addView(snapPageLayout, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        drawerColumn = new LinearLayout(this);
-        drawerColumn.setOrientation(LinearLayout.VERTICAL);
-        int drawerPad = UiFactory.dp(this, DRAWER_PADDING_DP);
-        drawerColumn.setPadding(drawerPad, drawerPad, drawerPad, drawerPad);
-        FrameLayout.LayoutParams drawerColumnParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        drawerColumnParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        drawerColumn.setLayoutParams(drawerColumnParams);
-
-        LinearLayout searchRow = new LinearLayout(this);
-        searchRow.setOrientation(LinearLayout.HORIZONTAL);
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        searchRow.setBaselineAligned(false);
-        searchRow.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        searchInput = new EditText(this);
-        searchInput.setSingleLine(true);
-        searchInput.setHint("Search apps...");
-        searchInput.setHintTextColor(UiFactory.COLOR_TEXT_SECONDARY);
-        searchInput.setTextColor(UiFactory.COLOR_TEXT);
-        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(this, 16f));
-        searchInput.setInputType(InputType.TYPE_CLASS_TEXT
-            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        searchInput.setImeOptions(EditorInfo.IME_ACTION_GO);
-        searchInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        searchInput.setMinimumHeight(UiFactory.dp(this, ROW_MIN_HEIGHT_DP));
-        int inputPadH = UiFactory.dp(this, 14f);
-        int inputPadV = UiFactory.dp(this, 10f);
-        searchInput.setPadding(inputPadH, inputPadV, inputPadH, inputPadV);
-        searchInput.setBackground(UiFactory.roundedStroke(
-            this, UiFactory.COLOR_SURFACE, UiFactory.COLOR_BORDER,
-            PLACEHOLDER_STROKE_DP, DRAWER_SEARCH_RADIUS_DP));
-        searchInput.setLayoutParams(new LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        searchInput.addTextChangedListener(new TextWatcher() {
+        homePageView = new HomePageView(this, new HomePageView.Callbacks() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            public void onLaunchComponent(String componentKey) {
+                MonoHomeActivity.this.launchComponent(componentKey);
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void onOpenFolder(LauncherConfigModels.FolderData folder, String slotAppLabel) {
+                openFolder(folder, slotAppLabel);
             }
 
             @Override
-            public void afterTextChanged(Editable s) {
-                if (isUpdatingSearch || destroyed) {
-                    return;
+            public void onEditSlot(int slotId) {
+                openSlotEditor(slotId);
+            }
+
+            @Override
+            public void onAddHeaderWidget() {
+                startAddWidget(TARGET_HEADER, "", -1);
+            }
+
+            @Override
+            public void onHeaderWidgetLongPress() {
+                showHeaderWidgetDialog();
+            }
+
+            @Override
+            public void onPopupWidget(int appWidgetId) {
+                showPopupWidgetDialog(appWidgetId);
+            }
+
+            @Override
+            public void onOpenSearch() {
+                showSearchOverlay();
+            }
+
+            @Override
+            public void onOpenAppsPage() {
+                goToPage(HomeLayoutMath.PageId.APPS);
+            }
+
+            @Override
+            public void onOpenWidgetsPage() {
+                goToPage(HomeLayoutMath.PageId.WIDGETS);
+            }
+
+            @Override
+            public void onOpenStudio() {
+                openStudio();
+            }
+
+            @Override
+            public void onRequestSwipeAction(String action) {
+                if ("swipe_down".equals(action)) {
+                    executeAction(preferences.getSwipeDownAction());
+                } else if ("double_tap".equals(action)) {
+                    executeAction(preferences.getDoubleTapEmptyAction());
                 }
-                currentQuery = s != null ? s.toString() : "";
-                refreshDrawerData();
-                maybeAutoLaunchSingleMatch();
+            }
+
+            @Override
+            public void onEditModeChanged(boolean editModeIn) {
+                editMode = editModeIn;
             }
         });
-        searchInput.setOnEditorActionListener((view, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_GO
-                    || actionId == EditorInfo.IME_ACTION_DONE
-                    || actionId == EditorInfo.IME_ACTION_SEARCH) {
-                launchTopMatch();
-                return true;
+        homePageView.setLayoutPreset(preferences.getHomeLayoutPreset());
+        homePageView.setShowAlarmLine(preferences.getShowAlarmLine());
+        homePageView.setTint(iconTint);
+        homePageView.setRenderer(iconRenderer, iconStyle, iconPx);
+
+        appPageView = new CategoryAppPageView(this, preferences, new CategoryAppPageView.Listener() {
+            @Override
+            public void onOpenSearch() {
+                showSearchOverlay();
             }
-            return false;
+
+            @Override
+            public void onLaunchApp(AppCatalogFilter.AppRecord app) {
+                launchRecord(app);
+            }
         });
-        searchRow.addView(searchInput);
+        appPageView.setTint(iconTint);
+        appPageView.setRenderer(iconRenderer, iconStyle, iconPx);
 
-        TextView closePill = UiFactory.actionPill(this, "Close");
-        closePill.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(this, 12f));
-        closePill.setContentDescription("Close app drawer");
-        closePill.setOnClickListener(view -> closeDrawer(true));
-        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        closeParams.setMarginStart(UiFactory.dp(this, 8f));
-        closePill.setLayoutParams(closeParams);
-        searchRow.addView(closePill);
-        drawerColumn.addView(searchRow);
+        widgetPageView = new WidgetPageView(this, new WidgetPageView.Listener() {
+            @Override
+            public void onAddWidget(String stackId) {
+                if (stackId == null || stackId.isEmpty()) {
+                    startAddWidget(TARGET_NEW_STACK, "", -1);
+                } else {
+                    startAddWidget(TARGET_ADD_TO_STACK, stackId, -1);
+                }
+            }
 
-        FrameLayout listHost = new FrameLayout(this);
-        LinearLayout.LayoutParams listHostParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        listHostParams.topMargin = UiFactory.dp(this, DRAWER_LIST_TOP_DP);
-        listHost.setLayoutParams(listHostParams);
+            @Override
+            public void onAddStack() {
+                startAddWidget(TARGET_NEW_STACK, "", -1);
+            }
 
-        emptyView = UiFactory.text(
-            this, "No matching apps", UiFactory.COLOR_TEXT_SECONDARY, 13f, false);
-        emptyView.setGravity(Gravity.CENTER);
-        listHost.addView(emptyView, new FrameLayout.LayoutParams(
+            @Override
+            public void onCycleStack(String stackId, int newIndex) {
+                cycleStack(stackId, newIndex);
+            }
+
+            @Override
+            public void onRemoveWidget(String stackId, int appWidgetId) {
+                removeWidgetFromStack(stackId, appWidgetId);
+            }
+
+            @Override
+            public void onRemoveStack(String stackId) {
+                removeStack(stackId);
+            }
+        });
+        widgetPageView.setController(widgetController);
+
+        searchOverlay = new SearchCalcOverlayView(this, app -> launchRecord(app));
+        searchOverlay.setRenderer(iconRenderer, iconStyle, iconPx);
+        searchOverlay.setAutoLaunchSingleMatch(preferences.getAutoLaunchSingleMatch());
+
+        rebuildPages(false);
+        insetsHost.addView(searchOverlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
 
-        appList = new ListView(this);
-        appList.setDivider(null);
-        appList.setDividerHeight(0);
-        appList.setVerticalScrollBarEnabled(false);
-        appList.setClipToPadding(false);
-        int listPadBottom = UiFactory.dp(this, 16f);
-        appList.setPadding(0, 0, 0, listPadBottom);
-        appList.setLayoutParams(new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        appList.setOnItemClickListener((parent, view, position, id) -> {
-            Row row = rowAt(position);
-            if (row != null && row.type == TYPE_APP && row.app != null) {
-                launchAppFromUi(row.app, true);
-            }
-        });
-        appList.setOnItemLongClickListener((parent, view, position, id) -> {
-            Row row = rowAt(position);
-            if (row != null && row.type == TYPE_APP && row.app != null) {
-                showAppActionsDialog(row.app);
-                return true;
-            }
-            return false;
-        });
-        drawerAdapter = new DrawerAdapter();
-        appList.setAdapter(drawerAdapter);
-        appList.setEmptyView(emptyView);
-        listHost.addView(appList);
-        drawerColumn.addView(listHost);
-
-        drawerLayer.addView(drawerColumn);
-        insetsHost.addView(drawerLayer);
+    private void rebuildPages(boolean landOnHome) {
+        if (snapPageLayout == null) {
+            return;
+        }
+        HomeLayoutMath.PageId logical = snapPageLayout.getCurrentPageId();
+        snapPageLayout.removeAllViews();
+        List<HomeLayoutMath.PageId> ids = new ArrayList<>();
+        boolean showWidget = preferences.getShowWidgetPage();
+        if (showWidget && widgetPageView != null) {
+            snapPageLayout.addView(widgetPageView, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ids.add(HomeLayoutMath.PageId.WIDGETS);
+        }
+        snapPageLayout.addView(homePageView, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ids.add(HomeLayoutMath.PageId.HOME);
+        snapPageLayout.addView(appPageView, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ids.add(HomeLayoutMath.PageId.APPS);
+        snapPageLayout.setPageIds(ids.toArray(new HomeLayoutMath.PageId[0]));
+        HomeLayoutMath.PageId target = landOnHome ? HomeLayoutMath.PageId.HOME : logical;
+        if (target == HomeLayoutMath.PageId.WIDGETS && !showWidget) {
+            target = HomeLayoutMath.PageId.HOME;
+        }
+        snapPageLayout.setCurrentPage(target, false);
     }
 
     private void installInsets() {
-        insetsHost.setOnApplyWindowInsetsListener((view, insets) -> {
-            Insets bars = insets.getInsets(
+        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
                 WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            updateColumnWidths();
-            return insets;
+            insetsHost.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            updateContentWidth();
+            return windowInsets;
         });
         root.requestApplyInsets();
     }
 
-    private void updateColumnWidths() {
-        if (insetsHost == null) {
+    private void updateContentWidth() {
+        if (insetsHost == null || contentHost == null) {
             return;
         }
         int available = insetsHost.getWidth()
@@ -461,51 +414,1085 @@ public class MonoHomeActivity extends Activity {
         if (available <= 0) {
             return;
         }
-        int targetWidth = UiFactory.cappedContentWidth(this, available);
-        applyColumnWidth(homeColumn, targetWidth);
-        applyColumnWidth(drawerColumn, targetWidth);
+        int target = UiFactory.cappedContentWidth(this, available);
+        ViewGroup.LayoutParams params = contentHost.getLayoutParams();
+        if (params != null && params.width != target) {
+            params.width = target;
+            contentHost.setLayoutParams(params);
+        }
     }
 
-    private static void applyColumnWidth(View column, int width) {
-        if (column == null) {
+    // ------------------------------------------------------------------
+    // Preferences, icons, scrim, blur, and immersive mode
+    // ------------------------------------------------------------------
+
+    private int computeTint() {
+        boolean lightSeed = preferences.getWallpaperMode() == MonoPreferences.WallpaperMode.PROCEDURAL
+            && !preferences.getLiveColorSeed().darkBackground;
+        return lightSeed
+            ? IconGrayscaleRenderer.TINT_BLACK : IconGrayscaleRenderer.TINT_WHITE;
+    }
+
+    private void applyRendererConfig() {
+        if (destroyed || iconRenderer == null || preferences == null) {
             return;
         }
-        ViewGroup.LayoutParams params = column.getLayoutParams();
-        if (params != null && params.width != width) {
-            params.width = width;
-            column.setLayoutParams(params);
+        iconStyle = preferences.getIconStyle();
+        iconPx = IconRenderMath.computeIconPixelSize(
+            getResources().getDisplayMetrics().density, preferences.getIconSizeDp());
+        int tint = computeTint();
+        iconTint = tint;
+        iconRenderer.configure(
+            preferences.getSelectedIconPackPackage(), preferences.getForceMonoOnPack(),
+            preferences.getIconShape(), preferences.getIconScalePercent(), tint);
+        if (homePageView != null) {
+            homePageView.setTint(tint);
+            homePageView.setRenderer(iconRenderer, iconStyle, iconPx);
+        }
+        if (appPageView != null) {
+            appPageView.setTint(tint);
+            appPageView.setRenderer(iconRenderer, iconStyle, iconPx);
+        }
+        if (searchOverlay != null) {
+            searchOverlay.setRenderer(iconRenderer, iconStyle, iconPx);
+            searchOverlay.setAutoLaunchSingleMatch(preferences.getAutoLaunchSingleMatch());
         }
     }
 
-    private void buildGestureDetector() {
-        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onDown(MotionEvent event) {
-                return true;
+    private void registerPreferenceListener() {
+        preferenceListener = (sharedPreferences, key) -> {
+            if (destroyed) {
+                return;
             }
+            if (key == null) {
+                applyRendererConfig();
+                refreshHomeData();
+                refreshCategoryData();
+                refreshSearchCatalog();
+                refreshWidgetPage();
+                refreshHeaderWidget(true);
+                applyScrim();
+                applyBlur();
+                applyImmersiveMode();
+                return;
+            }
+            if (!preferences.isLauncherPreferenceKey(key)
+                    && !MonoPreferences.KEY_WALLPAPER_MODE.equals(key)
+                    && !MonoPreferences.KEY_LIVE_COLOR_SEED.equals(key)) {
+                return;
+            }
+            handlePreferenceChange(key);
+        };
+        preferences.registerListener(preferenceListener);
+    }
 
-            @Override
-            public boolean onFling(MotionEvent first, MotionEvent second,
-                    float velocityX, float velocityY) {
-                if (drawerOpen || first == null || second == null) {
-                    return false;
+    private void handlePreferenceChange(String key) {
+        if (MonoPreferences.KEY_ICON_STYLE.equals(key)
+                || MonoPreferences.KEY_SELECTED_ICON_PACK_PKG.equals(key)
+                || MonoPreferences.KEY_FORCE_MONO_ON_PACK.equals(key)
+                || MonoPreferences.KEY_ICON_SHAPE.equals(key)
+                || MonoPreferences.KEY_ICON_SCALE_PERCENT.equals(key)
+                || MonoPreferences.KEY_ICON_SIZE_DP.equals(key)
+                || MonoPreferences.KEY_WALLPAPER_MODE.equals(key)
+                || MonoPreferences.KEY_LIVE_COLOR_SEED.equals(key)) {
+            applyRendererConfig();
+        } else if (MonoPreferences.KEY_HOME_LAYOUT_PRESET.equals(key)) {
+            if (homePageView != null) {
+                homePageView.setLayoutPreset(preferences.getHomeLayoutPreset());
+            }
+        } else if (MonoPreferences.KEY_SHOW_WIDGET_PAGE.equals(key)) {
+            rebuildPages(false);
+        } else if (MonoPreferences.KEY_SHOW_ALARM_LINE.equals(key)) {
+            if (homePageView != null) {
+                homePageView.setShowAlarmLine(preferences.getShowAlarmLine());
+                homePageView.refreshAlarmLine();
+            }
+        } else if (MonoPreferences.KEY_HOME_SCRIM_PERCENT.equals(key)) {
+            applyScrim();
+        } else if (MonoPreferences.KEY_BLUR_PERCENT.equals(key)) {
+            applyBlur();
+        } else if (MonoPreferences.KEY_ULTRA_IMMERSIVE.equals(key)) {
+            applyImmersiveMode();
+        } else if (MonoPreferences.KEY_HOME_SLOTS.equals(key)
+                || MonoPreferences.KEY_FOLDERS.equals(key)) {
+            refreshHomeData();
+        } else if (MonoPreferences.KEY_WIDGET_STACKS.equals(key)) {
+            refreshWidgetPage();
+        } else if (MonoPreferences.KEY_HEADER_WIDGET_ID.equals(key)) {
+            refreshHeaderWidget(true);
+        } else if (MonoPreferences.KEY_CUSTOM_CATEGORIES.equals(key)
+                || MonoPreferences.KEY_HIDDEN_KEYS.equals(key)
+                || MonoPreferences.KEY_CATEGORY_OVERRIDES.equals(key)) {
+            refreshCategoryData();
+            refreshSearchCatalog();
+        } else if (MonoPreferences.KEY_AUTO_LAUNCH_SINGLE_MATCH.equals(key)) {
+            if (searchOverlay != null) {
+                searchOverlay.setAutoLaunchSingleMatch(
+                    preferences.getAutoLaunchSingleMatch());
+            }
+        }
+    }
+
+    private void applyScrim() {
+        if (scrimView == null || preferences == null) {
+            return;
+        }
+        scrimView.setBackgroundColor(Color.argb(
+            WallpaperMath.clampScrimAlpha(preferences.getHomeScrimPercent()), 0, 0, 0));
+    }
+
+    private void applyBlur() {
+        if (destroyed || preferences == null) {
+            return;
+        }
+        float radius = HomeLayoutMath.clampBlurRadius(preferences.getBlurPercent());
+        Window window = getWindow();
+        WindowManager windowManager = getWindowManager();
+        if (window != null && windowManager != null) {
+            WallpaperBlurHelper.applyWindowBlur(window, windowManager, radius);
+        }
+        if (radius > 0.5f) {
+            WallpaperBlurHelper.applyViewBlur(scrimView, radius);
+        } else {
+            WallpaperBlurHelper.clearViewBlur(scrimView);
+        }
+    }
+
+    private void applyImmersiveMode() {
+        if (destroyed || preferences == null) {
+            return;
+        }
+        WindowInsetsController controller = getWindow().getInsetsController();
+        if (controller == null) {
+            return;
+        }
+        try {
+            if (preferences.getUltraImmersive()) {
+                controller.setSystemBarsBehavior(
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            } else {
+                controller.show(WindowInsets.Type.systemBars());
+            }
+        } catch (RuntimeException ignored) {
+            // Window/insets controller unavailable; stay non-immersive safely.
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Data refresh and preferences-backed views
+    // ------------------------------------------------------------------
+
+    private List<LauncherConfigModels.HomeSlot> normalizedSlots() {
+        Map<Integer, LauncherConfigModels.HomeSlot> byId = new LinkedHashMap<>();
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            byId.put(i, new LauncherConfigModels.HomeSlot(
+                i, LauncherConfigModels.SlotType.EMPTY, "", "", -1, ""));
+        }
+        for (LauncherConfigModels.HomeSlot slot : preferences.getHomeSlots()) {
+            if (slot != null && slot.slotId >= 0 && slot.slotId < SLOT_COUNT) {
+                byId.put(slot.slotId, slot);
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
+    private void refreshHomeData() {
+        if (homePageView == null) {
+            return;
+        }
+        homePageView.setData(
+            normalizedSlots(), preferences.getFolders(), appByKey, installedKeys);
+        homePageView.setLayoutPreset(preferences.getHomeLayoutPreset());
+        homePageView.setShowAlarmLine(preferences.getShowAlarmLine());
+    }
+
+    private void refreshCategoryData() {
+        if (appPageView == null) {
+            return;
+        }
+        appPageView.setCatalog(allApps);
+        appPageView.setCategoryState(
+            preferences.getCategoryOverrides(), preferences.getHiddenKeys(),
+            preferences.getCustomCategories());
+        appPageView.refresh();
+    }
+
+    private void refreshSearchCatalog() {
+        if (searchOverlay == null) {
+            return;
+        }
+        searchOverlay.setCatalog(allApps, preferences.getHiddenKeys());
+    }
+
+    private void refreshWidgetPage() {
+        if (widgetPageView == null) {
+            return;
+        }
+        widgetPageView.setStacks(preferences.getWidgetStacks());
+    }
+
+    private void refreshHeaderWidget(boolean force) {
+        if (homePageView == null || preferences == null) {
+            return;
+        }
+        int headerId = preferences.getHeaderWidgetId();
+        if (!force && headerId == displayedHeaderWidgetId) {
+            return;
+        }
+        displayedHeaderWidgetId = headerId;
+        homePageView.setHeaderWidgetView((View) null);
+        if (headerId < 0) {
+            headerHostView = null;
+            return;
+        }
+        AppWidgetHostView view = widgetController.createHostView(headerId);
+        headerHostView = view;
+        homePageView.setHeaderWidgetView((View) view);
+    }
+
+    private void refreshAlarmUi() {
+        if (destroyed || homePageView == null) {
+            return;
+        }
+        homePageView.refreshAlarmLine();
+    }
+
+    private void onCatalogUpdated(List<AppCatalogFilter.AppRecord> apps) {
+        if (destroyed) {
+            return;
+        }
+        allApps = apps != null ? new ArrayList<>(apps) : new ArrayList<>();
+        appByKey.clear();
+        installedKeys.clear();
+        for (AppCatalogFilter.AppRecord app : allApps) {
+            if (app != null) {
+                appByKey.put(app.componentKey, app);
+                installedKeys.add(app.packageName);
+            }
+        }
+        cleanStaleWidgetIds();
+        refreshHomeData();
+        refreshCategoryData();
+        refreshSearchCatalog();
+        refreshWidgetPage();
+        refreshHeaderWidget(true);
+    }
+
+    private void cleanStaleWidgetIds() {
+        int headerId = preferences.getHeaderWidgetId();
+        List<LauncherConfigModels.WidgetStackData> stacks = new ArrayList<>(
+            preferences.getWidgetStacks());
+        List<LauncherConfigModels.HomeSlot> slots = normalizedSlots();
+        List<Integer> owned = new ArrayList<>();
+        if (headerId >= 0) {
+            owned.add(headerId);
+        }
+        for (LauncherConfigModels.WidgetStackData stack : stacks) {
+            if (stack != null) {
+                owned.addAll(stack.appWidgetIds);
+            }
+        }
+        for (LauncherConfigModels.HomeSlot slot : slots) {
+            if (slot.doubleTapWidgetId >= 0) {
+                owned.add(slot.doubleTapWidgetId);
+            }
+        }
+        if (owned.isEmpty()) {
+            return;
+        }
+        Set<String> installedForWidgets = new HashSet<>(installedKeys);
+        for (Integer id : owned) {
+            if (id == null) {
+                continue;
+            }
+            AppWidgetProviderInfo info = widgetController.getProviderInfo(id);
+            if (info != null && info.provider != null
+                    && info.provider.getPackageName() != null) {
+                installedForWidgets.add(info.provider.getPackageName());
+            }
+        }
+        List<Integer> keptList = widgetController.removeStaleWidgetIds(owned, installedForWidgets);
+        Set<Integer> kept = new HashSet<>(keptList);
+
+        int newHeaderId = headerId >= 0 && kept.contains(headerId) ? headerId : -1;
+        if (newHeaderId != headerId) {
+            preferences.setHeaderWidgetId(newHeaderId);
+        }
+
+        boolean stacksChanged = false;
+        List<LauncherConfigModels.WidgetStackData> updatedStacks = new ArrayList<>();
+        for (LauncherConfigModels.WidgetStackData stack : stacks) {
+            if (stack == null) {
+                continue;
+            }
+            List<Integer> remaining = new ArrayList<>();
+            for (Integer id : stack.appWidgetIds) {
+                if (id != null && kept.contains(id)) {
+                    remaining.add(id);
                 }
-                float upwardDistance = first.getY() - second.getY();
-                if (upwardDistance > swipeDistancePx && velocityY < -swipeVelocityPx) {
-                    openDrawer();
-                    return true;
+            }
+            if (remaining.isEmpty()) {
+                stacksChanged = true;
+                continue;
+            }
+            if (remaining.size() != stack.appWidgetIds.size()) {
+                stacksChanged = true;
+                updatedStacks.add(new LauncherConfigModels.WidgetStackData(
+                    stack.stackId, remaining,
+                    Math.min(stack.activeIndex, remaining.size() - 1), stack.heightDp));
+            } else {
+                updatedStacks.add(stack);
+            }
+        }
+        if (stacksChanged) {
+            preferences.setWidgetStacks(updatedStacks);
+        }
+
+        boolean slotsChanged = false;
+        List<LauncherConfigModels.HomeSlot> updatedSlots = new ArrayList<>();
+        for (LauncherConfigModels.HomeSlot slot : slots) {
+            if (slot.doubleTapWidgetId >= 0 && !kept.contains(slot.doubleTapWidgetId)) {
+                slotsChanged = true;
+                updatedSlots.add(new LauncherConfigModels.HomeSlot(
+                    slot.slotId, slot.type, slot.primaryComponent,
+                    slot.doubleTapComponent, -1, slot.folderId));
+            } else {
+                updatedSlots.add(slot);
+            }
+        }
+        if (slotsChanged) {
+            preferences.setHomeSlots(updatedSlots);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Navigation, search, launch, and slot actions
+    // ------------------------------------------------------------------
+
+    private void showSearchOverlay() {
+        if (searchOverlay == null || destroyed) {
+            return;
+        }
+        searchOverlay.setCatalog(allApps, preferences.getHiddenKeys());
+        searchOverlay.setAutoLaunchSingleMatch(preferences.getAutoLaunchSingleMatch());
+        searchOverlay.show();
+    }
+
+    private void goToPage(HomeLayoutMath.PageId page) {
+        if (destroyed || snapPageLayout == null) {
+            return;
+        }
+        if (page == HomeLayoutMath.PageId.WIDGETS && !preferences.getShowWidgetPage()) {
+            Toast.makeText(this, "Widget page is off in Studio", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        snapPageLayout.setCurrentPage(page, true);
+    }
+
+    private void executeAction(String action) {
+        if (destroyed || action == null) {
+            return;
+        }
+        if ("search".equals(action)) {
+            showSearchOverlay();
+        } else if ("apps".equals(action)) {
+            goToPage(HomeLayoutMath.PageId.APPS);
+        } else if ("widgets".equals(action)) {
+            goToPage(HomeLayoutMath.PageId.WIDGETS);
+        } else if ("studio".equals(action)) {
+            openStudio();
+        }
+    }
+
+    private void launchRecord(AppCatalogFilter.AppRecord app) {
+        if (destroyed || app == null) {
+            return;
+        }
+        boolean launched = AppCatalog.launchApp(this, app);
+        if (!launched) {
+            Toast.makeText(this, "App unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void launchComponent(String componentKey) {
+        if (destroyed || componentKey == null) {
+            return;
+        }
+        String key = componentKey.trim();
+        if (key.isEmpty()) {
+            return;
+        }
+        AppCatalogFilter.AppRecord record = appByKey.get(key);
+        if (record == null) {
+            int slash = key.indexOf('/');
+            if (slash <= 0 || slash >= key.length() - 1) {
+                Toast.makeText(this, "App unavailable", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String pkg = key.substring(0, slash);
+            String cls = key.substring(slash + 1);
+            if (cls.startsWith(".")) {
+                cls = pkg + cls;
+            }
+            record = new AppCatalogFilter.AppRecord(pkg, cls, cls);
+        }
+        launchRecord(record);
+    }
+
+    private void openStudio() {
+        if (destroyed) {
+            return;
+        }
+        Intent studio = new Intent(this, MainActivity.class);
+        try {
+            startActivity(studio);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "Could not open Studio", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openFolder(LauncherConfigModels.FolderData folder, String label) {
+        if (destroyed || folder == null) {
+            return;
+        }
+        if (activeFolderDialog != null) {
+            activeFolderDialog.dismiss();
+            activeFolderDialog = null;
+        }
+        activeFolderDialog = FolderPopupDialog.show(
+            this, iconRenderer, iconStyle, iconPx, folder, appByKey,
+            new FolderPopupDialog.Listener() {
+                @Override
+                public void onLaunchApp(String componentKey) {
+                    activeFolderDialog = null;
+                    MonoHomeActivity.this.launchComponent(componentKey);
                 }
-                return false;
+
+                @Override
+                public void onRemoveFromFolder(String folderId, String componentKey) {
+                    activeFolderDialog = null;
+                    removeFromFolder(folderId, componentKey);
+                }
+            });
+    }
+
+    private void removeFromFolder(String folderId, String componentKey) {
+        List<LauncherConfigModels.FolderData> updated = new ArrayList<>();
+        for (LauncherConfigModels.FolderData folder : preferences.getFolders()) {
+            if (folder == null) {
+                continue;
+            }
+            if (folder.folderId.equals(folderId)) {
+                List<String> keys = new ArrayList<>(folder.componentKeys);
+                keys.remove(componentKey);
+                updated.add(new LauncherConfigModels.FolderData(
+                    folder.folderId, folder.name, keys));
+            } else {
+                updated.add(folder);
+            }
+        }
+        preferences.setFolders(updated);
+        refreshHomeData();
+        Toast.makeText(this, "Removed from folder", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openSlotEditor(int slotId) {
+        if (destroyed) {
+            return;
+        }
+        if (activeSlotEditorDialog != null) {
+            activeSlotEditorDialog.dismiss();
+            activeSlotEditorDialog = null;
+        }
+        List<AppCatalogFilter.AppRecord> visibleApps = AppCatalogFilter.sortAlphabetically(
+            AppCategorizer.visibleApps(allApps, preferences.getHiddenKeys()));
+        activeSlotEditorDialog = SlotEditorDialog.show(
+            this, preferences, slotId, visibleApps, new SlotEditorDialog.Listener() {
+                @Override
+                public void onSlotUpdated(int updatedSlotId) {
+                    activeSlotEditorDialog = null;
+                    refreshHomeData();
+                }
+
+                @Override
+                public void onRequestAddPopupWidget(int targetSlotId) {
+                    activeSlotEditorDialog = null;
+                    startAddWidget(TARGET_SLOT_POPUP, "", targetSlotId);
+                }
+
+                @Override
+                public void onOpenSlot(int targetSlotId) {
+                    activeSlotEditorDialog = null;
+                    openSlotById(targetSlotId);
+                }
+            });
+    }
+
+    private void openSlotById(int slotId) {
+        for (LauncherConfigModels.HomeSlot slot : normalizedSlots()) {
+            if (slot.slotId != slotId) {
+                continue;
+            }
+            if (slot.type == LauncherConfigModels.SlotType.APP) {
+                launchComponent(slot.primaryComponent);
+            } else if (slot.type == LauncherConfigModels.SlotType.FOLDER) {
+                for (LauncherConfigModels.FolderData folder : preferences.getFolders()) {
+                    if (folder != null && folder.folderId.equals(slot.folderId)) {
+                        openFolder(folder, folder.name);
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Widget hosting flows
+    // ------------------------------------------------------------------
+
+    private void startAddWidget(int target, String stackId, int slotId) {
+        if (destroyed) {
+            return;
+        }
+        deletePendingAllocated();
+        List<AppWidgetProviderInfo> providers = widgetController.getInstalledProviders();
+        List<AppWidgetProviderInfo> usable = new ArrayList<>();
+        for (AppWidgetProviderInfo provider : providers) {
+            if (provider != null && provider.provider != null) {
+                usable.add(provider);
+            }
+        }
+        if (usable.isEmpty()) {
+            Toast.makeText(this, "No widgets available", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout card = UiFactory.card(this);
+        card.setBackground(UiFactory.amoledCard(this));
+        card.addView(UiFactory.text(this, "Add widget", UiFactory.COLOR_TEXT, 17f, true));
+        Dialog dialog = UiFactory.createAmoledDialog(this, card);
+        dialog.setCanceledOnTouchOutside(true);
+        for (AppWidgetProviderInfo provider : usable) {
+            CharSequence loaded = null;
+            try {
+                loaded = provider.loadLabel(getPackageManager());
+            } catch (RuntimeException ignored) {
+                loaded = null;
+            }
+            String label = loaded != null && loaded.toString().trim().length() > 0
+                ? loaded.toString().trim() : provider.provider.flattenToShortString();
+            TextView row = UiFactory.listRow(this, label);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowParams.topMargin = UiFactory.dp(this, 6f);
+            row.setLayoutParams(rowParams);
+            row.setOnClickListener(view -> {
+                dialog.dismiss();
+                beginWidgetBind(target, stackId, slotId, provider);
+            });
+            card.addView(row);
+        }
+        Button cancel = UiFactory.secondaryButton(this, "Cancel");
+        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelParams.topMargin = UiFactory.dp(this, 10f);
+        cancel.setLayoutParams(cancelParams);
+        cancel.setOnClickListener(view -> dialog.dismiss());
+        card.addView(cancel);
+        trackDialog(dialog);
+        dialog.show();
+    }
+
+    private void beginWidgetBind(int target, String stackId, int slotId,
+            AppWidgetProviderInfo provider) {
+        int widgetId = widgetController.allocateWidgetId();
+        if (widgetId < 0) {
+            Toast.makeText(this, "Could not allocate widget", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingAllocatedWidgetId = widgetId;
+        pendingTarget = target;
+        pendingStackId = stackId != null ? stackId : "";
+        pendingSlotId = slotId;
+        boolean bound = widgetController.bindAppWidgetIdIfAllowed(widgetId, provider.provider);
+        if (bound) {
+            proceedAfterBind(widgetId);
+            return;
+        }
+        Intent bindIntent = widgetController.createBindIntent(widgetId, provider.provider);
+        try {
+            startActivityForResult(bindIntent, REQ_BIND);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            failPendingWidget("Could not bind widget");
+        }
+    }
+
+    private void proceedAfterBind(int widgetId) {
+        if (destroyed) {
+            if (pendingAllocatedWidgetId >= 0) {
+                widgetController.deleteWidgetId(pendingAllocatedWidgetId);
+            }
+            resetPendingWidget();
+            return;
+        }
+        if (widgetId != pendingAllocatedWidgetId) {
+            return;
+        }
+        AppWidgetProviderInfo info = widgetController.getProviderInfo(widgetId);
+        if (info != null && info.configure != null) {
+            if (widgetController.launchConfigure(this, widgetId, REQ_CONFIGURE)) {
+                return;
+            }
+        }
+        onWidgetBindSucceeded(widgetId);
+    }
+
+    private void failPendingWidget(String message) {
+        deletePendingAllocated();
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void deletePendingAllocated() {
+        if (pendingAllocatedWidgetId >= 0) {
+            widgetController.deleteWidgetId(pendingAllocatedWidgetId);
+        }
+        resetPendingWidget();
+    }
+
+    private void resetPendingWidget() {
+        pendingAllocatedWidgetId = -1;
+        pendingTarget = TARGET_NONE;
+        pendingStackId = "";
+        pendingSlotId = -1;
+    }
+
+    private void onWidgetBindSucceeded(int widgetId) {
+        if (destroyed) {
+            widgetController.deleteWidgetId(widgetId);
+            return;
+        }
+        int target = pendingTarget;
+        String stackId = pendingStackId;
+        int slotId = pendingSlotId;
+        resetPendingWidget();
+        if (widgetId < 0) {
+            return;
+        }
+        switch (target) {
+            case TARGET_NEW_STACK: {
+                AppWidgetProviderInfo info = widgetController.getProviderInfo(widgetId);
+                int heightDp = 120;
+                if (info != null && info.minHeight > 60) {
+                    heightDp = Math.min(info.minHeight, 320);
+                }
+                String newStackId = uniqueStackId();
+                List<LauncherConfigModels.WidgetStackData> stacks =
+                    new ArrayList<>(preferences.getWidgetStacks());
+                stacks.add(new LauncherConfigModels.WidgetStackData(
+                    newStackId, Collections.singletonList(widgetId), 0, heightDp));
+                preferences.setWidgetStacks(stacks);
+                refreshWidgetPage();
+                Toast.makeText(this, "Widget added", Toast.LENGTH_SHORT).show();
+                break;
+            }
+            case TARGET_ADD_TO_STACK: {
+                List<LauncherConfigModels.WidgetStackData> stacks =
+                    new ArrayList<>(preferences.getWidgetStacks());
+                List<LauncherConfigModels.WidgetStackData> updated = new ArrayList<>();
+                boolean matched = false;
+                for (LauncherConfigModels.WidgetStackData stack : stacks) {
+                    if (stack != null && stack.stackId.equals(stackId)) {
+                        List<Integer> ids = new ArrayList<>(stack.appWidgetIds);
+                        ids.add(widgetId);
+                        updated.add(new LauncherConfigModels.WidgetStackData(
+                            stack.stackId, ids, stack.activeIndex, stack.heightDp));
+                        matched = true;
+                    } else if (stack != null) {
+                        updated.add(stack);
+                    }
+                }
+                if (!matched) {
+                    widgetController.deleteWidgetId(widgetId);
+                    Toast.makeText(this, "Widget stack unavailable", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                preferences.setWidgetStacks(updated);
+                refreshWidgetPage();
+                Toast.makeText(this, "Widget added to stack", Toast.LENGTH_SHORT).show();
+                break;
+            }
+            case TARGET_HEADER: {
+                int oldHeader = preferences.getHeaderWidgetId();
+                if (oldHeader >= 0 && oldHeader != widgetId) {
+                    widgetController.deleteWidgetId(oldHeader);
+                }
+                preferences.setHeaderWidgetId(widgetId);
+                refreshHeaderWidget(true);
+                Toast.makeText(this, "Header widget added", Toast.LENGTH_SHORT).show();
+                break;
+            }
+            case TARGET_SLOT_POPUP: {
+                List<LauncherConfigModels.HomeSlot> slots = normalizedSlots();
+                boolean found = false;
+                for (int i = 0; i < slots.size(); i++) {
+                    LauncherConfigModels.HomeSlot slot = slots.get(i);
+                    if (slot.slotId == slotId) {
+                        slots.set(i, new LauncherConfigModels.HomeSlot(
+                            slot.slotId, slot.type, slot.primaryComponent,
+                            slot.doubleTapComponent, widgetId, slot.folderId));
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    widgetController.deleteWidgetId(widgetId);
+                    Toast.makeText(this, "Slot unavailable", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                preferences.setHomeSlots(slots);
+                refreshHomeData();
+                Toast.makeText(this, "Popup widget set", Toast.LENGTH_SHORT).show();
+                break;
+            }
+            default:
+                widgetController.deleteWidgetId(widgetId);
+                break;
+        }
+    }
+
+    private String uniqueStackId() {
+        Set<String> existing = new HashSet<>();
+        for (LauncherConfigModels.WidgetStackData stack : preferences.getWidgetStacks()) {
+            if (stack != null) {
+                existing.add(stack.stackId);
+            }
+        }
+        long base = System.currentTimeMillis();
+        String candidate = "stack_" + base;
+        int suffix = stackCounter++;
+        while (existing.contains(candidate)) {
+            candidate = "stack_" + base + "_" + suffix;
+            suffix = stackCounter++;
+        }
+        return candidate;
+    }
+
+    private void cycleStack(String stackId, int newIndex) {
+        if (destroyed || stackId == null) {
+            return;
+        }
+        List<LauncherConfigModels.WidgetStackData> updated = new ArrayList<>();
+        boolean changed = false;
+        for (LauncherConfigModels.WidgetStackData stack : preferences.getWidgetStacks()) {
+            if (stack == null) {
+                continue;
+            }
+            if (stack.stackId.equals(stackId)) {
+                int clamped = Math.max(0, Math.min(newIndex, stack.appWidgetIds.size() - 1));
+                updated.add(new LauncherConfigModels.WidgetStackData(
+                    stack.stackId, stack.appWidgetIds, clamped, stack.heightDp));
+                changed = true;
+            } else {
+                updated.add(stack);
+            }
+        }
+        if (changed) {
+            preferences.setWidgetStacks(updated);
+            refreshWidgetPage();
+        }
+    }
+
+    private void removeWidgetFromStack(String stackId, int widgetId) {
+        if (destroyed || stackId == null) {
+            return;
+        }
+        if (widgetId >= 0) {
+            widgetController.deleteWidgetId(widgetId);
+        }
+        List<LauncherConfigModels.WidgetStackData> updated = new ArrayList<>();
+        for (LauncherConfigModels.WidgetStackData stack : preferences.getWidgetStacks()) {
+            if (stack == null) {
+                continue;
+            }
+            if (stack.stackId.equals(stackId)) {
+                List<Integer> remaining = new ArrayList<>(stack.appWidgetIds);
+                remaining.remove(Integer.valueOf(widgetId));
+                if (!remaining.isEmpty()) {
+                    updated.add(new LauncherConfigModels.WidgetStackData(
+                        stack.stackId, remaining,
+                        Math.min(stack.activeIndex, remaining.size() - 1), stack.heightDp));
+                }
+            } else {
+                updated.add(stack);
+            }
+        }
+        preferences.setWidgetStacks(updated);
+        refreshWidgetPage();
+        Toast.makeText(this, "Widget removed", Toast.LENGTH_SHORT).show();
+    }
+
+    private void removeStack(String stackId) {
+        if (destroyed || stackId == null) {
+            return;
+        }
+        List<LauncherConfigModels.WidgetStackData> updated = new ArrayList<>();
+        for (LauncherConfigModels.WidgetStackData stack : preferences.getWidgetStacks()) {
+            if (stack == null) {
+                continue;
+            }
+            if (stack.stackId.equals(stackId)) {
+                for (Integer id : stack.appWidgetIds) {
+                    if (id != null && id >= 0) {
+                        widgetController.deleteWidgetId(id);
+                    }
+                }
+            } else {
+                updated.add(stack);
+            }
+        }
+        preferences.setWidgetStacks(updated);
+        refreshWidgetPage();
+        Toast.makeText(this, "Widget removed", Toast.LENGTH_SHORT).show();
+    }
+
+    private void trackDialog(Dialog dialog) {
+        if (activeDialog != null && activeDialog.isShowing()) {
+            activeDialog.dismiss();
+        }
+        activeDialog = dialog;
+        if (dialog != null) {
+            dialog.setOnDismissListener(d -> {
+                if (activeDialog == d) {
+                    activeDialog = null;
+                }
+            });
+        }
+    }
+
+    private void showHeaderWidgetDialog() {
+        if (destroyed) {
+            return;
+        }
+        int headerId = preferences.getHeaderWidgetId();
+        if (headerId < 0) {
+            return;
+        }
+        LinearLayout card = UiFactory.card(this);
+        card.setBackground(UiFactory.amoledCard(this));
+        card.addView(UiFactory.text(this, "Header widget", UiFactory.COLOR_TEXT, 17f, true));
+        TextView replace = UiFactory.listRow(this, "Replace widget");
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = UiFactory.dp(this, 10f);
+        replace.setLayoutParams(rowParams);
+        replace.setOnClickListener(view -> {
+            dismissActiveDialog();
+            startAddWidget(TARGET_HEADER, "", -1);
+        });
+        card.addView(replace);
+        TextView remove = UiFactory.listRow(this, "Remove widget");
+        LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        removeParams.topMargin = UiFactory.dp(this, 6f);
+        remove.setLayoutParams(removeParams);
+        remove.setOnClickListener(view -> {
+            dismissActiveDialog();
+            widgetController.deleteWidgetId(headerId);
+            preferences.setHeaderWidgetId(-1);
+            refreshHeaderWidget(true);
+            Toast.makeText(this, "Widget removed", Toast.LENGTH_SHORT).show();
+        });
+        card.addView(remove);
+        Button cancel = UiFactory.secondaryButton(this, "Cancel");
+        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelParams.topMargin = UiFactory.dp(this, 10f);
+        cancel.setLayoutParams(cancelParams);
+        cancel.setOnClickListener(view -> dismissActiveDialog());
+        card.addView(cancel);
+        Dialog dialog = UiFactory.createAmoledDialog(this, card);
+        dialog.setCanceledOnTouchOutside(true);
+        trackDialog(dialog);
+        dialog.show();
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null && activeDialog.isShowing()) {
+            activeDialog.dismiss();
+        }
+        activeDialog = null;
+    }
+
+    private void showPopupWidgetDialog(int appWidgetId) {
+        if (destroyed || appWidgetId < 0) {
+            return;
+        }
+        if (activePopupWidgetDialog != null && activePopupWidgetDialog.isShowing()) {
+            activePopupWidgetDialog.dismiss();
+        }
+        LinearLayout card = UiFactory.card(this);
+        card.setBackground(UiFactory.amoledCard(this));
+        card.addView(UiFactory.text(this, "Popup widget", UiFactory.COLOR_TEXT, 17f, true));
+        FrameLayout hostContainer = new FrameLayout(this);
+        LinearLayout.LayoutParams hostParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hostParams.topMargin = UiFactory.dp(this, 10f);
+        hostContainer.setLayoutParams(hostParams);
+        AppWidgetHostView hostView = widgetController.createHostView(appWidgetId);
+        if (hostView != null) {
+            hostContainer.addView(hostView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        } else {
+            TextView unavailable = UiFactory.text(
+                this, "Widget unavailable", UiFactory.COLOR_TEXT_SECONDARY, 13f, false);
+            unavailable.setPadding(
+                UiFactory.dp(this, 8f), UiFactory.dp(this, 16f),
+                UiFactory.dp(this, 8f), UiFactory.dp(this, 16f));
+            hostContainer.addView(unavailable, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        }
+        card.addView(hostContainer);
+        Button close = UiFactory.secondaryButton(this, "Close");
+        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        closeParams.topMargin = UiFactory.dp(this, 10f);
+        close.setLayoutParams(closeParams);
+        card.addView(close);
+        final Dialog dialog = UiFactory.createAmoledDialog(this, card);
+        dialog.setCanceledOnTouchOutside(true);
+        close.setOnClickListener(view -> dialog.dismiss());
+        dialog.setOnDismissListener(d -> {
+            if (hostView != null && hostView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) hostView.getParent()).removeView(hostView);
+            }
+            hostContainer.removeAllViews();
+            if (activePopupWidgetDialog == d) {
+                activePopupWidgetDialog = null;
             }
         });
+        activePopupWidgetDialog = dialog;
+        dialog.show();
+    }
+
+    // ------------------------------------------------------------------
+    // Activity results and lifecycle
+    // ------------------------------------------------------------------
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_BIND) {
+            if (pendingAllocatedWidgetId < 0) {
+                return;
+            }
+            if (resultCode == RESULT_OK) {
+                proceedAfterBind(pendingAllocatedWidgetId);
+            } else {
+                failPendingWidget("Widget not added");
+            }
+        } else if (requestCode == REQ_CONFIGURE) {
+            if (pendingAllocatedWidgetId < 0) {
+                return;
+            }
+            if (resultCode == RESULT_OK) {
+                onWidgetBindSucceeded(pendingAllocatedWidgetId);
+            } else {
+                failPendingWidget("Widget not configured");
+            }
+        }
     }
 
     @Override
-    public boolean dispatchTouchEvent(MotionEvent event) {
-        if (!drawerOpen && gestureDetector != null) {
-            gestureDetector.onTouchEvent(event);
+    protected void onStart() {
+        super.onStart();
+        try {
+            widgetController.startListening();
+        } catch (RuntimeException ignored) {
+            // Host service unavailable; widgets stay unavailable safely.
         }
-        return super.dispatchTouchEvent(event);
+        registerAlarmReceiver();
+        WindowManager windowManager = getWindowManager();
+        if (blurEnabledListener == null && windowManager != null) {
+            blurEnabledListener = WallpaperBlurHelper.addCrossWindowBlurListener(
+                windowManager, () -> {
+                    if (!destroyed) {
+                        applyBlur();
+                    }
+                });
+        }
+        refreshHeaderWidget(true);
+        refreshWidgetPage();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveMode();
+        refreshAlarmUi();
+        if (homePageView != null) {
+            homePageView.refreshDateLine();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !destroyed) {
+            applyImmersiveMode();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        unregisterAlarmReceiver();
+        removeBlurListener();
+        try {
+            widgetController.stopListening();
+        } catch (RuntimeException ignored) {
+            // Already stopped or host unavailable.
+        }
+        super.onStop();
+    }
+
+    private void registerAlarmReceiver() {
+        if (alarmReceiverRegistered || destroyed) {
+            return;
+        }
+        try {
+            IntentFilter filter = new IntentFilter(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(alarmReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(alarmReceiver, filter);
+            }
+            alarmReceiverRegistered = true;
+        } catch (RuntimeException ignored) {
+            alarmReceiverRegistered = false;
+        }
+    }
+
+    private void unregisterAlarmReceiver() {
+        if (!alarmReceiverRegistered) {
+            return;
+        }
+        try {
+            unregisterReceiver(alarmReceiver);
+        } catch (RuntimeException ignored) {
+            // Already unregistered.
+        }
+        alarmReceiverRegistered = false;
+    }
+
+    private void removeBlurListener() {
+        if (blurEnabledListener != null) {
+            WallpaperBlurHelper.removeCrossWindowBlurListener(
+                getWindowManager(), blurEnabledListener);
+            blurEnabledListener = null;
+        }
     }
 
     private void registerBackCallback() {
@@ -523,13 +1510,6 @@ public class MonoHomeActivity extends Activity {
         backCallback = null;
     }
 
-    private void handleBackPressed() {
-        if (drawerOpen) {
-            closeDrawer(true);
-        }
-        // A clean Home surface silently consumes back and never finishes the HOME activity.
-    }
-
     /*
      * Narrow platform-only suppression: OnBackInvokedCallback is registered for
      * API 33+ above, and this deprecated hook exists solely for API 31-32 where
@@ -540,635 +1520,102 @@ public class MonoHomeActivity extends Activity {
     @SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        // API 33+ uses OnBackInvokedCallback above; this legacy hook covers API 31-32 only.
         handleBackPressed();
     }
 
-    private void openDrawer() {
-        if (drawerOpen || destroyed) {
-            return;
-        }
-        drawerOpen = true;
-        refreshDrawerData();
-        if (drawerLayer != null) {
-            drawerLayer.setVisibility(View.VISIBLE);
-        }
-        if (homeColumn != null) {
-            homeColumn.setVisibility(View.GONE);
-        }
-        updateColumnWidths();
-    }
-
-    private void closeDrawer(boolean clearSearch) {
-        drawerOpen = false;
-        if (drawerLayer != null) {
-            drawerLayer.setVisibility(View.GONE);
-        }
-        if (homeColumn != null) {
-            homeColumn.setVisibility(View.VISIBLE);
-        }
-        if (clearSearch) {
-            clearSearch();
-        }
-        hideSoftKeyboard();
-    }
-
-    private void clearSearch() {
-        currentQuery = "";
-        if (searchInput != null && searchInput.getText().length() > 0) {
-            isUpdatingSearch = true;
-            searchInput.setText("");
-            isUpdatingSearch = false;
-        }
-        refreshDrawerData();
-    }
-
-    private void hideSoftKeyboard() {
-        if (searchInput == null) {
-            return;
-        }
-        InputMethodManager manager = getSystemService(InputMethodManager.class);
-        if (manager != null) {
-            manager.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
-        }
-    }
-
-    private void refreshDrawerData() {
-        filteredApps = AppCatalogFilter.filterByQuery(allApps, currentQuery);
-        rows.clear();
-        String lastHeader = null;
-        for (AppCatalogFilter.AppRecord app : filteredApps) {
-            String header = AppCatalogFilter.bucketHeaderFor(app.label);
-            if (lastHeader == null || !header.equals(lastHeader)) {
-                rows.add(Row.header(header));
-                lastHeader = header;
-            }
-            rows.add(Row.app(app));
-        }
-        if (drawerAdapter != null) {
-            drawerAdapter.notifyDataSetChanged();
-        }
-    }
-
-    private void maybeAutoLaunchSingleMatch() {
-        if (!autoLaunchSingleMatch || autoLaunchInFlight || !drawerOpen) {
-            return;
-        }
-        if (currentQuery == null || currentQuery.trim().isEmpty()) {
-            return;
-        }
-        if (filteredApps.size() != 1) {
-            return;
-        }
-        AppCatalogFilter.AppRecord match = filteredApps.get(0);
-        autoLaunchInFlight = true;
-        try {
-            launchAppFromUi(match, true);
-        } finally {
-            autoLaunchInFlight = false;
-        }
-    }
-
-    private void launchTopMatch() {
-        if (filteredApps.isEmpty()) {
-            Toast.makeText(this, "No matching apps", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        launchAppFromUi(filteredApps.get(0), true);
-    }
-
-    private boolean launchAppFromUi(AppCatalogFilter.AppRecord app, boolean closeDrawer) {
-        boolean launched = AppCatalog.launchApp(this, app);
-        if (!launched) {
-            Toast.makeText(this, "Could not open app", Toast.LENGTH_SHORT).show();
-            return false;
-        }
-        if (closeDrawer) {
-            closeDrawer(true);
-        }
-        return true;
-    }
-
-    private Row rowAt(int position) {
-        if (position < 0 || position >= rows.size()) {
-            return null;
-        }
-        return rows.get(position);
-    }
-
-    private void onCatalogUpdated(List<AppCatalogFilter.AppRecord> apps) {
+    private void handleBackPressed() {
         if (destroyed) {
             return;
         }
-        allApps = apps != null
-            ? AppCatalogFilter.sortAlphabetically(apps)
-            : new ArrayList<>();
-        appByKey.clear();
-        Set<String> installedKeys = new HashSet<>();
-        for (AppCatalogFilter.AppRecord app : allApps) {
-            appByKey.put(app.componentKey, app);
-            installedKeys.add(app.componentKey);
-        }
-        catalogLoaded = true;
-        List<String> normalized = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
-            favoriteKeys, installedKeys, true, MAX_FAVORITES);
-        if (!normalized.equals(favoriteKeys)) {
-            saveFavoriteKeys(normalized);
-        } else {
-            rebuildDock();
-        }
-        refreshDrawerData();
-    }
-
-    private void onCatalogLoadFailed() {
-        if (destroyed) {
+        if (dismissVisibleDialog()) {
             return;
         }
-        // Failed refreshes must never wipe favorites; AppCatalog retains its last snapshot.
-        List<String> preserved = AppCatalogFilter.normalizeFavoritesOnCatalogResult(
-            favoriteKeys, appByKey.keySet(), false, MAX_FAVORITES);
-        if (!preserved.equals(favoriteKeys)) {
-            saveFavoriteKeys(preserved);
-        }
-        if (!catalogLoaded) {
-            rebuildDock();
-        }
-    }
-
-    private void saveFavoriteKeys(List<String> keys) {
-        favoriteKeys = keys != null ? new ArrayList<>(keys) : new ArrayList<>();
-        if (preferences != null) {
-            isSavingFavorites = true;
-            preferences.setFavoriteKeys(favoriteKeys);
-            isSavingFavorites = false;
-        }
-        rebuildDock();
-    }
-
-    private void rebuildDock() {
-        if (dockContainer == null) {
+        if (searchOverlay != null && searchOverlay.isShowing()) {
+            searchOverlay.hide();
             return;
         }
-        clearDockIconBindings();
-        dockContainer.removeAllViews();
-        List<AppCatalogFilter.AppRecord> favoriteApps = new ArrayList<>();
-        for (String key : favoriteKeys) {
-            AppCatalogFilter.AppRecord app = appByKey.get(key);
-            if (app != null && favoriteApps.size() < MAX_FAVORITES) {
-                favoriteApps.add(app);
-            }
-        }
-        if (favoriteApps.isEmpty()) {
-            TextView hint = UiFactory.text(
-                this, "Pin up to 6 favorites from the drawer",
-                UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
-            hint.setGravity(Gravity.CENTER);
-            int pad = UiFactory.dp(this, 8f);
-            hint.setPadding(pad, pad, pad, pad);
-            hint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            dockContainer.addView(hint);
+        if (homePageView != null && homePageView.isEditMode()) {
+            homePageView.setEditMode(false);
+            editMode = false;
             return;
         }
-        if (iconStyle == IconRenderMath.IconVisualStyle.TEXT_ONLY) {
-            buildTextDock(favoriteApps);
-        } else {
-            buildIconDock(favoriteApps);
-        }
-    }
-
-    private void buildTextDock(List<AppCatalogFilter.AppRecord> favoriteApps) {
-        for (AppCatalogFilter.AppRecord app : favoriteApps) {
-            TextView label = UiFactory.text(
-                this, app.label, UiFactory.COLOR_TEXT, DOCK_TEXT_SP, false);
-            label.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-            label.setGravity(Gravity.CENTER);
-            label.setMaxLines(1);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setMinHeight(UiFactory.dp(this, ROW_MIN_HEIGHT_DP));
-            int padH = UiFactory.dp(this, 8f);
-            int padV = UiFactory.dp(this, 4f);
-            label.setPadding(padH, padV, padH, padV);
-            label.setOnClickListener(view -> launchAppFromUi(app, false));
-            label.setOnLongClickListener(view -> {
-                showAppActionsDialog(app);
-                return true;
-            });
-            dockContainer.addView(label, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        }
-    }
-
-    private void buildIconDock(List<AppCatalogFilter.AppRecord> favoriteApps) {
-        LinearLayout dockRow = new LinearLayout(this);
-        dockRow.setOrientation(LinearLayout.HORIZONTAL);
-        dockRow.setGravity(Gravity.CENTER);
-        dockRow.setBaselineAligned(false);
-        dockRow.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        int iconSize = UiFactory.dp(this, ICON_VIEW_DP);
-        for (int i = 0; i < favoriteApps.size(); i++) {
-            final AppCatalogFilter.AppRecord app = favoriteApps.get(i);
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-            item.setMinimumWidth(UiFactory.dp(this, ROW_MIN_HEIGHT_DP));
-            item.setMinimumHeight(UiFactory.dp(this, ROW_MIN_HEIGHT_DP));
-            item.setClickable(true);
-            item.setFocusable(true);
-            item.setContentDescription(app.label);
-            int itemPad = UiFactory.dp(this, 4f);
-            item.setPadding(itemPad, itemPad, itemPad, itemPad);
-            item.setOnClickListener(view -> launchAppFromUi(app, false));
-            item.setOnLongClickListener(view -> {
-                showAppActionsDialog(app);
-                return true;
-            });
-            LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < favoriteApps.size() - 1) {
-                itemParams.setMarginEnd(UiFactory.dp(this, 4f));
-            }
-            item.setLayoutParams(itemParams);
-
-            FrameLayout iconFrame = new FrameLayout(this);
-
-            TextView placeholder = UiFactory.text(
-                this, IconRenderMath.buildFallbackInitial(app.label),
-                UiFactory.COLOR_TEXT, 15f, true);
-            placeholder.setGravity(Gravity.CENTER);
-            placeholder.setBackground(UiFactory.roundedStroke(
-                this, UiFactory.COLOR_SURFACE, UiFactory.COLOR_BORDER,
-                PLACEHOLDER_STROKE_DP, TEXT_PLACEHOLDER_RADIUS_DP));
-            placeholder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            iconFrame.addView(placeholder, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-            ImageView icon = new ImageView(this);
-            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            iconFrame.addView(icon, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            dockIconViews.add(icon);
-            LinearLayout.LayoutParams frameParams = new LinearLayout.LayoutParams(
-                iconSize, iconSize);
-            frameParams.gravity = Gravity.CENTER_HORIZONTAL;
-            item.addView(iconFrame, frameParams);
-
-            TextView label = UiFactory.text(
-                this, app.label, UiFactory.COLOR_TEXT, DOCK_LABEL_SP, false);
-            label.setGravity(Gravity.CENTER);
-            label.setMaxLines(1);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            labelParams.topMargin = UiFactory.dp(this, 4f);
-            label.setLayoutParams(labelParams);
-            item.addView(label);
-
-            String bindingKey = buildIconBindingKey(app, iconStyle, iconPx);
-            bindIcon(icon, placeholder, app, iconStyle, iconPx, bindingKey);
-            dockRow.addView(item);
-        }
-        dockContainer.addView(dockRow);
-    }
-
-    private void bindIcon(ImageView iconView, TextView placeholder,
-            AppCatalogFilter.AppRecord app, IconRenderMath.IconVisualStyle style, int px,
-            String bindingKey) {
-        if (iconView == null || app == null) {
+        if (snapPageLayout != null
+                && snapPageLayout.getCurrentPageId() != HomeLayoutMath.PageId.HOME) {
+            goToPage(HomeLayoutMath.PageId.HOME);
             return;
         }
-        iconView.setTag(bindingKey);
-        Bitmap cached = iconRenderer != null
-            ? iconRenderer.getCachedIcon(app, style, px) : null;
-        if (cached != null && !cached.isRecycled()) {
-            iconView.setImageBitmap(cached);
-            if (placeholder != null) {
-                placeholder.setVisibility(View.INVISIBLE);
-            }
-            return;
-        }
-        iconView.setImageDrawable(null);
-        if (placeholder != null) {
-            placeholder.setText(IconRenderMath.buildFallbackInitial(app.label));
-            placeholder.setVisibility(View.VISIBLE);
-        }
-        if (iconRenderer == null) {
-            return;
-        }
-        iconRenderer.loadIcon(app, style, px, bitmap -> {
-            if (destroyed) {
-                return;
-            }
-            if (bindingKey == null || !bindingKey.equals(iconView.getTag())) {
-                return;
-            }
-            if (bitmap == null || bitmap.isRecycled()) {
-                return;
-            }
-            iconView.setImageBitmap(bitmap);
-            if (placeholder != null) {
-                placeholder.setVisibility(View.INVISIBLE);
-            }
-        });
+        // A clean Home surface consumes back silently and never finishes HOME.
     }
 
-    private static String buildIconBindingKey(AppCatalogFilter.AppRecord app,
-            IconRenderMath.IconVisualStyle style, int px) {
-        return app.componentKey + "|" + style.name() + "|" + px;
-    }
-
-    private void showAppActionsDialog(AppCatalogFilter.AppRecord app) {
-        if (app == null || destroyed || isFinishing() || isDestroyed()) {
-            return;
+    private boolean dismissVisibleDialog() {
+        if (activeDialog != null && activeDialog.isShowing()) {
+            activeDialog.dismiss();
+            return true;
         }
-        boolean isFavorite = favoriteKeys.contains(app.componentKey);
-        List<String> labels = new ArrayList<>();
-        labels.add("Open");
-        labels.add(isFavorite ? "Remove from Favorites" : "Add to Favorites");
-        int shortcutIndex = -1;
-        if (ShortcutPinHelper.isSupported(this)) {
-            shortcutIndex = labels.size();
-            labels.add("Create B&W Shortcut");
+        if (activeSlotEditorDialog != null && activeSlotEditorDialog.isShowing()) {
+            activeSlotEditorDialog.dismiss();
+            return true;
         }
-        final int infoIndex = labels.size();
-        labels.add("App Info");
-        final int shortcutIdx = shortcutIndex;
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle(app.label);
-        builder.setItems(labels.toArray(new String[0]), (dialog, which) -> {
-            if (which == 0) {
-                launchAppFromUi(app, true);
-            } else if (which == 1) {
-                toggleFavoriteForApp(app);
-            } else if (which == shortcutIdx) {
-                pinShortcutForApp(app);
-            } else if (which == infoIndex) {
-                openAppInfoForApp(app);
-            }
-        });
-        AlertDialog dialog = builder.create();
-        dialog.setOnDismissListener(ignored -> {
-            if (activeDialog == dialog) {
-                activeDialog = null;
-            }
-        });
-        activeDialog = dialog;
-        dialog.show();
-    }
-
-    private void toggleFavoriteForApp(AppCatalogFilter.AppRecord app) {
-        AppCatalogFilter.ToggleResult result = AppCatalogFilter.toggleFavorite(
-            favoriteKeys, app.componentKey, MAX_FAVORITES);
-        if (!result.changed) {
-            if (result.full) {
-                Toast.makeText(
-                    this, "Favorites full (6 max) - remove one first",
-                    Toast.LENGTH_SHORT).show();
-            }
-            return;
+        if (activeFolderDialog != null && activeFolderDialog.isShowing()) {
+            activeFolderDialog.dismiss();
+            return true;
         }
-        boolean nowFavorite = result.favorites.contains(app.componentKey);
-        saveFavoriteKeys(result.favorites);
-        Toast.makeText(
-            this,
-            nowFavorite ? "Added to favorites" : "Removed from favorites",
-            Toast.LENGTH_SHORT).show();
-    }
-
-    private void pinShortcutForApp(AppCatalogFilter.AppRecord app) {
-        if (!ShortcutPinHelper.isSupported(this)) {
-            Toast.makeText(
-                this, "Pinned shortcuts are not supported by this launcher",
-                Toast.LENGTH_SHORT).show();
-            return;
+        if (activePopupWidgetDialog != null && activePopupWidgetDialog.isShowing()) {
+            activePopupWidgetDialog.dismiss();
+            return true;
         }
-        ShortcutPinHelper.pinBlackAndWhiteShortcutAsync(
-            this, app, iconStyle, result -> {
-                if (destroyed || isFinishing() || isDestroyed()) {
-                    return;
-                }
-                String message = result != null
-                    ? result.message : "Could not pin shortcut";
-                Toast.makeText(MonoHomeActivity.this, message, Toast.LENGTH_SHORT).show();
-            });
-    }
-
-    private void openAppInfoForApp(AppCatalogFilter.AppRecord app) {
-        boolean opened = SystemSettingsNavigator.openAppInfo(this, app.packageName);
-        if (!opened) {
-            Toast.makeText(this, "Could not open App Info", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void openStudio() {
-        Intent studio = new Intent(this, MainActivity.class);
-        try {
-            startActivity(studio);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, "Could not open MonoUI Studio", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void refreshDateLine() {
-        if (dateLine == null) {
-            return;
-        }
-        dateLine.setText(DateFormat.format(
-            "EEE, d MMM", System.currentTimeMillis()).toString());
-    }
-
-    private void updateScrimColor() {
-        if (scrimView == null) {
-            return;
-        }
-        int clamped = Math.max(SCRIM_MIN, Math.min(SCRIM_COLOR_MAX, scrimPercent));
-        scrimView.setBackgroundColor(Color.argb(
-            WallpaperMath.clampScrimAlpha(clamped), 0, 0, 0));
-    }
-
-    private void updateClockVisibility() {
-        if (clockGroup != null) {
-            clockGroup.setVisibility(showClock ? View.VISIBLE : View.GONE);
-        }
-    }
-
-    private void registerPreferenceListener() {
-        preferenceListener = (sharedPreferences, key) -> {
-            if (destroyed) {
-                return;
-            }
-            Runnable task = () -> {
-                if (!destroyed && !isFinishing() && !isDestroyed()) {
-                    applyPreferenceKey(key);
-                }
-            };
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                task.run();
-            } else if (mainHandler != null) {
-                mainHandler.post(task);
-            }
-        };
-        preferences.registerListener(preferenceListener);
-    }
-
-    private void applyPreferenceKey(String key) {
-        if (destroyed || preferences == null) {
-            return;
-        }
-        if (key == null || MonoPreferences.KEY_HOME_SCRIM_PERCENT.equals(key)) {
-            scrimPercent = preferences.getHomeScrimPercent();
-            updateScrimColor();
-        }
-        if (key == null || MonoPreferences.KEY_SHOW_CLOCK.equals(key)) {
-            showClock = preferences.getShowClock();
-            updateClockVisibility();
-        }
-        if (key == null || MonoPreferences.KEY_AUTO_LAUNCH_SINGLE_MATCH.equals(key)) {
-            autoLaunchSingleMatch = preferences.getAutoLaunchSingleMatch();
-        }
-        if (key == null || MonoPreferences.KEY_ICON_STYLE.equals(key)) {
-            IconRenderMath.IconVisualStyle newStyle = preferences.getIconStyle();
-            if (newStyle != iconStyle) {
-                iconStyle = newStyle;
-                clearAllIconBindings();
-                rebuildDock();
-                refreshDrawerData();
-            }
-        }
-        if (key == null || MonoPreferences.KEY_FAVORITE_KEYS.equals(key)) {
-            if (!isSavingFavorites) {
-                List<String> loaded = preferences.getFavoriteKeys();
-                if (catalogLoaded) {
-                    List<String> normalized = AppCatalogFilter.normalizeFavorites(
-                        loaded, appByKey.keySet(), MAX_FAVORITES);
-                    if (!normalized.equals(loaded)) {
-                        saveFavoriteKeys(normalized);
-                    } else {
-                        favoriteKeys = loaded;
-                        rebuildDock();
-                    }
-                } else {
-                    favoriteKeys = loaded;
-                    rebuildDock();
-                }
-            }
-        }
-    }
-
-    private void refreshFromPreferences() {
-        if (preferences == null || destroyed) {
-            return;
-        }
-        favoriteKeys = preferences.getFavoriteKeys();
-        iconStyle = preferences.getIconStyle();
-        showClock = preferences.getShowClock();
-        autoLaunchSingleMatch = preferences.getAutoLaunchSingleMatch();
-        scrimPercent = preferences.getHomeScrimPercent();
-        updateScrimColor();
-        updateClockVisibility();
-        if (catalogLoaded) {
-            List<String> normalized = AppCatalogFilter.normalizeFavorites(
-                favoriteKeys, appByKey.keySet(), MAX_FAVORITES);
-            if (!normalized.equals(favoriteKeys)) {
-                favoriteKeys = normalized;
-                isSavingFavorites = true;
-                preferences.setFavoriteKeys(favoriteKeys);
-                isSavingFavorites = false;
-            }
-        }
-        clearAllIconBindings();
-        rebuildDock();
-        refreshDrawerData();
-    }
-
-    private void clearDockIconBindings() {
-        for (ImageView icon : dockIconViews) {
-            if (icon != null) {
-                icon.setTag(null);
-                icon.setImageDrawable(null);
-            }
-        }
-        dockIconViews.clear();
-    }
-
-    private void clearVisibleDrawerIconBindings() {
-        if (appList == null) {
-            return;
-        }
-        for (int i = 0; i < appList.getChildCount(); i++) {
-            View child = appList.getChildAt(i);
-            Object tag = child != null ? child.getTag() : null;
-            if (tag instanceof AppRowHolder) {
-                AppRowHolder holder = (AppRowHolder) tag;
-                if (holder.icon != null) {
-                    holder.icon.setTag(null);
-                    holder.icon.setImageDrawable(null);
-                }
-            }
-        }
-    }
-
-    private void clearAllIconBindings() {
-        clearDockIconBindings();
-        clearVisibleDrawerIconBindings();
+        return appPageView != null && appPageView.dismissActiveDialog();
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        if (destroyed) {
-            return;
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (snapPageLayout != null && snapPageLayout.getCurrentPageId() != null) {
+            outState.putString(STATE_PAGE_ID, snapPageLayout.getCurrentPageId().name());
         }
-        refreshDateLine();
-        refreshFromPreferences();
-        if (appCatalog != null) {
-            appCatalog.refresh();
-        }
+        outState.putBoolean(STATE_EDIT_MODE,
+            editMode || (homePageView != null && homePageView.isEditMode()));
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        refreshDateLine();
-        updateColumnWidths();
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        closeDrawer(true);
-        refreshFromPreferences();
-        if (appCatalog != null) {
-            appCatalog.refresh();
+        updateContentWidth();
+        if (homePageView != null) {
+            homePageView.requestLayout();
+            if (homePageView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) homePageView.getParent()).requestLayout();
+            }
         }
     }
 
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (iconRenderer == null) {
+        if (destroyed || !IconRenderMath.shouldEvictIconCacheOnTrim(level)) {
             return;
         }
-        if (!IconRenderMath.shouldEvictIconCacheOnTrim(level)) {
+        if (homePageView != null) {
+            homePageView.clearBindings();
+        }
+        if (appPageView != null) {
+            appPageView.clearBindings();
+        }
+        if (searchOverlay != null) {
+            searchOverlay.clearBindings();
+        }
+        if (iconRenderer != null) {
+            iconRenderer.evictCache();
             iconRenderer.onTrimMemory(level);
-            return;
         }
-        // Always detach ImageView bindings before evicting so evicted bitmaps are
-        // actually reclaimable; never recycle bitmaps attached to views.
-        // RUNNING_LOW(10)/RUNNING_CRITICAL(15) while still foreground (< UI_HIDDEN=20).
-        boolean foregroundPressure = level >= 10 && level < 20;
-        clearAllIconBindings();
-        iconRenderer.onTrimMemory(level);
-        if (foregroundPressure && !destroyed && !isFinishing() && !isDestroyed()) {
-            rebuildDock();
-            if (drawerOpen) {
-                refreshDrawerData();
-            }
+        if (homePageView != null) {
+            homePageView.reloadIcons();
+        }
+        if (appPageView != null) {
+            appPageView.reloadIcons();
+        }
+        if (searchOverlay != null) {
+            searchOverlay.reloadIcons();
         }
     }
 
@@ -1178,222 +1625,50 @@ public class MonoHomeActivity extends Activity {
         if (preferences != null && preferenceListener != null) {
             preferences.unregisterListener(preferenceListener);
         }
-        if (mainHandler != null) {
-            mainHandler.removeCallbacksAndMessages(null);
-        }
+        preferenceListener = null;
         unregisterBackCallback();
-        if (activeDialog != null) {
-            if (activeDialog.isShowing()) {
-                activeDialog.dismiss();
-            }
-            activeDialog = null;
+        unregisterAlarmReceiver();
+        removeBlurListener();
+        if (pendingAllocatedWidgetId >= 0 && widgetController != null) {
+            widgetController.deleteWidgetId(pendingAllocatedWidgetId);
         }
-        clearAllIconBindings();
-        if (appList != null) {
-            appList.setAdapter(null);
+        resetPendingWidget();
+        dismissActiveDialog();
+        if (activePopupWidgetDialog != null && activePopupWidgetDialog.isShowing()) {
+            activePopupWidgetDialog.dismiss();
+        }
+        activePopupWidgetDialog = null;
+        if (activeSlotEditorDialog != null) {
+            activeSlotEditorDialog.dismiss();
+        }
+        activeSlotEditorDialog = null;
+        if (activeFolderDialog != null) {
+            activeFolderDialog.dismiss();
+        }
+        activeFolderDialog = null;
+        if (homePageView != null) {
+            homePageView.clearBindings();
+            homePageView.setHeaderWidgetView((View) null);
+        }
+        if (appPageView != null) {
+            appPageView.clearBindings();
+        }
+        if (widgetPageView != null) {
+            widgetPageView.clearBindings();
+        }
+        if (searchOverlay != null) {
+            searchOverlay.clearBindings();
         }
         if (iconRenderer != null) {
             iconRenderer.evictCache();
             iconRenderer.shutdown();
         }
+        if (widgetController != null) {
+            widgetController.destroy();
+        }
         if (appCatalog != null) {
             appCatalog.destroy();
         }
         super.onDestroy();
-    }
-
-    private static final class Row {
-        final int type;
-        final String header;
-        final AppCatalogFilter.AppRecord app;
-
-        private Row(int type, String header, AppCatalogFilter.AppRecord app) {
-            this.type = type;
-            this.header = header;
-            this.app = app;
-        }
-
-        static Row header(String header) {
-            return new Row(TYPE_HEADER, header, null);
-        }
-
-        static Row app(AppCatalogFilter.AppRecord app) {
-            return new Row(TYPE_APP, null, app);
-        }
-    }
-
-    private static final class HeaderHolder {
-        View root;
-        TextView label;
-    }
-
-    private static final class AppRowHolder {
-        View root;
-        ImageView icon;
-        TextView placeholder;
-        TextView label;
-    }
-
-    private final class DrawerAdapter extends BaseAdapter {
-
-        @Override
-        public int getCount() {
-            return rows.size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return rowAt(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public int getViewTypeCount() {
-            return 2;
-        }
-
-        @Override
-        public int getItemViewType(int position) {
-            Row row = rowAt(position);
-            return row != null && row.type == TYPE_APP ? TYPE_APP : TYPE_HEADER;
-        }
-
-        @Override
-        public boolean isEnabled(int position) {
-            Row row = rowAt(position);
-            return row != null && row.type == TYPE_APP;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            Row row = rowAt(position);
-            if (row == null) {
-                TextView fallback = UiFactory.text(
-                    MonoHomeActivity.this, "", UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
-                fallback.setLayoutParams(new AbsListView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                return fallback;
-            }
-            if (row.type == TYPE_HEADER) {
-                HeaderHolder holder;
-                if (convertView != null && convertView.getTag() instanceof HeaderHolder) {
-                    holder = (HeaderHolder) convertView.getTag();
-                } else {
-                    TextView header = UiFactory.text(
-                        MonoHomeActivity.this, row.header,
-                        UiFactory.COLOR_TEXT_SECONDARY, 12f, true);
-                    header.setLetterSpacing(0.08f);
-                    header.setPadding(
-                        UiFactory.dp(MonoHomeActivity.this, HEADER_PADDING_H_DP),
-                        UiFactory.dp(MonoHomeActivity.this, HEADER_PADDING_TOP_DP),
-                        UiFactory.dp(MonoHomeActivity.this, HEADER_PADDING_H_DP),
-                        UiFactory.dp(MonoHomeActivity.this, HEADER_PADDING_BOTTOM_DP));
-                    header.setLayoutParams(new AbsListView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                    holder = new HeaderHolder();
-                    holder.root = header;
-                    holder.label = header;
-                    header.setTag(holder);
-                    convertView = header;
-                }
-                holder.label.setText(row.header);
-                return convertView;
-            }
-
-            boolean textOnly = iconStyle == IconRenderMath.IconVisualStyle.TEXT_ONLY;
-            AppRowHolder holder = null;
-            if (convertView != null && convertView.getTag() instanceof AppRowHolder) {
-                AppRowHolder candidate = (AppRowHolder) convertView.getTag();
-                if ((candidate.icon == null) == textOnly) {
-                    holder = candidate;
-                }
-            }
-            if (holder == null) {
-                holder = createAppRowHolder(textOnly);
-                convertView = holder.root;
-            }
-            AppCatalogFilter.AppRecord app = row.app;
-            if (app == null) {
-                return convertView;
-            }
-            holder.label.setText(app.label);
-            if (textOnly) {
-                return convertView;
-            }
-            String bindingKey = buildIconBindingKey(app, iconStyle, iconPx);
-            bindIcon(holder.icon, holder.placeholder, app, iconStyle, iconPx, bindingKey);
-            return convertView;
-        }
-
-        private AppRowHolder createAppRowHolder(boolean textOnly) {
-            LinearLayout rowView = new LinearLayout(MonoHomeActivity.this);
-            rowView.setOrientation(LinearLayout.HORIZONTAL);
-            rowView.setGravity(Gravity.CENTER_VERTICAL);
-            rowView.setBaselineAligned(false);
-            rowView.setMinimumHeight(UiFactory.dp(MonoHomeActivity.this, ROW_MIN_HEIGHT_DP));
-            int padH = UiFactory.dp(MonoHomeActivity.this, 12f);
-            int padV = UiFactory.dp(MonoHomeActivity.this, 8f);
-            rowView.setPadding(padH, padV, padH, padV);
-            rowView.setLayoutParams(new AbsListView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            AppRowHolder holder = new AppRowHolder();
-            holder.root = rowView;
-            if (textOnly) {
-                TextView label = UiFactory.text(
-                    MonoHomeActivity.this, "", UiFactory.COLOR_TEXT, 16f, true);
-                label.setMaxLines(1);
-                label.setEllipsize(TextUtils.TruncateAt.END);
-                label.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                rowView.addView(label);
-                holder.label = label;
-                holder.icon = null;
-                holder.placeholder = null;
-                rowView.setTag(holder);
-                return holder;
-            }
-
-            int iconSize = UiFactory.dp(MonoHomeActivity.this, ICON_VIEW_DP);
-            FrameLayout iconFrame = new FrameLayout(MonoHomeActivity.this);
-            iconFrame.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-
-            TextView placeholder = UiFactory.text(
-                MonoHomeActivity.this, "?", UiFactory.COLOR_TEXT, 15f, true);
-            placeholder.setGravity(Gravity.CENTER);
-            placeholder.setBackground(UiFactory.roundedStroke(
-                MonoHomeActivity.this, UiFactory.COLOR_SURFACE, UiFactory.COLOR_BORDER,
-                PLACEHOLDER_STROKE_DP, TEXT_PLACEHOLDER_RADIUS_DP));
-            placeholder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            iconFrame.addView(placeholder, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            ImageView icon = new ImageView(MonoHomeActivity.this);
-            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            iconFrame.addView(icon, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            rowView.addView(iconFrame);
-
-            TextView label = UiFactory.text(
-                MonoHomeActivity.this, "", UiFactory.COLOR_TEXT, 15f, false);
-            label.setMaxLines(1);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            labelParams.setMarginStart(UiFactory.dp(MonoHomeActivity.this, 14f));
-            label.setLayoutParams(labelParams);
-            rowView.addView(label);
-
-            holder.icon = icon;
-            holder.placeholder = placeholder;
-            holder.label = label;
-            rowView.setTag(holder);
-            return holder;
-        }
     }
 }

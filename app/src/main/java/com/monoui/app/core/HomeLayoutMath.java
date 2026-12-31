@@ -123,7 +123,7 @@ public final class HomeLayoutMath {
                 break;
             case LEFT_RAIL:
             default:
-                all = buildLeftRail();
+                all = buildLeftRail(height);
                 break;
         }
         int requested = Math.max(0, slotCount);
@@ -131,14 +131,20 @@ public final class HomeLayoutMath {
         return new ArrayList<>(all.subList(0, count));
     }
 
-    private static List<SlotRect> buildLeftRail() {
+    private static List<SlotRect> buildLeftRail(float heightDp) {
         List<SlotRect> slots = new ArrayList<>(17);
-        // Vertical left rail: up to 7 compact icons; header above y=0.24 stays free.
-        float railLeft = 0.04f;
+        // Vertical left rail: up to 7 compact icons. Height/pitch adapt to the actual
+        // content height so every rail slot stays >=48dp tall and adjacent slots keep
+        // a >=3dp gap even after HomePageView's centered 48dp touch expansion.
+        float railLeft = 0.03f;
         float railRight = 0.18f;
-        float railHeight = 0.045f;
-        float railStartTop = 0.24f;
-        float railPitch = 0.055f;
+        float minRailHeight = 48f / heightDp;
+        float railHeight = Math.max(0.06f, minRailHeight);
+        float gapNorm = Math.max(0.003f, 3f / heightDp);
+        float railPitch = railHeight + gapNorm;
+        float totalSpan = (LEFT_RAIL_RAIL_SLOTS - 1) * railPitch + railHeight;
+        float railStartTop = Math.min(0.175f,
+            Math.max(0.08f, 0.715f - totalSpan));
         for (int i = 0; i < LEFT_RAIL_RAIL_SLOTS; i++) {
             float top = railStartTop + i * railPitch;
             slots.add(new SlotRect(railLeft, top, railRight, top + railHeight));

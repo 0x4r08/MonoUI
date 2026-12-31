@@ -1,13 +1,21 @@
 package com.monoui.app.ui;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -33,8 +41,10 @@ public final class UiFactory {
     public static final int COLOR_PROGRESS_BG = 0xFF333333;
 
     public static final float MAX_CONTENT_WIDTH_DP = 600f;
+    public static final float TOUCH_TARGET_DP = 48f;
 
-    private static final float TOUCH_TARGET_DP = 48f;
+    public static final int COLOR_AMOLED_CARD = 0xFF0D0D0D;
+    public static final int COLOR_AMOLED_BORDER = 0xFF2A2A2A;
     private static final float CARD_RADIUS_DP = 16f;
     private static final float CARD_STROKE_DP = 1f;
     private static final float BUTTON_RADIUS_DP = 12f;
@@ -233,5 +243,57 @@ public final class UiFactory {
         pill.setClickable(true);
         pill.setFocusable(true);
         return pill;
+    }
+
+    /** AMOLED dialog card surface (#0D0D0D, 1dp #2A2A2A border, 20dp radius). */
+    public static GradientDrawable amoledCard(Context context) {
+        return roundedStroke(context, COLOR_AMOLED_CARD, COLOR_AMOLED_BORDER, 1f, 20f);
+    }
+
+    /** Full-width clickable list row with a guaranteed 48dp touch target. */
+    public static TextView listRow(Context context, String label) {
+        TextView row = text(context, label, COLOR_TEXT, 14f, false);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinHeight(dp(context, TOUCH_TARGET_DP));
+        row.setMinimumHeight(dp(context, TOUCH_TARGET_DP));
+        row.setPadding(
+            dp(context, 12f), dp(context, 12f), dp(context, 12f), dp(context, 12f));
+        row.setBackground(roundedStroke(
+            context, 0xFF141414, COLOR_AMOLED_BORDER, 1f, 12f));
+        row.setClickable(true);
+        row.setFocusable(true);
+        return row;
+    }
+
+    /**
+     * Wraps dialog content in an AMOLED-safe, width-capped transparent-window shell.
+     * The caller owns the returned Dialog and must dismiss it on lifecycle cleanup.
+     */
+    public static Dialog createAmoledDialog(Activity activity, View content) {
+        Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        FrameLayout shell = new FrameLayout(activity);
+        int pad = dp(activity, 16f);
+        shell.setPadding(pad, pad, pad, pad);
+        int screenWidth = activity.getResources().getDisplayMetrics().widthPixels;
+        int available = Math.max(0, screenWidth - pad * 2);
+        int targetWidth = Math.min(available, dp(activity, 520f));
+        FrameLayout.LayoutParams contentParams = new FrameLayout.LayoutParams(
+            targetWidth > 0 ? targetWidth : FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER);
+        shell.addView(content, contentParams);
+        dialog.setContentView(shell);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams attrs = window.getAttributes();
+            attrs.width = WindowManager.LayoutParams.MATCH_PARENT;
+            attrs.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            attrs.gravity = Gravity.CENTER;
+            window.setAttributes(attrs);
+        }
+        return dialog;
     }
 }

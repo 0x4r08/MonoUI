@@ -9,7 +9,8 @@ import java.security.SecureRandom;
  * Pure-Java PIN hashing and hidden-app lockout state machine: 4..8 ASCII digit
  * PINs, 16-byte SecureRandom salt, 10,000-round iterated salted SHA-256, stored
  * as "&lt;iterations&gt;:&lt;saltHex&gt;:&lt;hashHex&gt;", constant-time verification
- * via MessageDigest.isEqual, and exponential failure backoff capped at 300s.
+ * via MessageDigest.isEqual, and exponential failure backoff starting on the
+ * 5th consecutive failure (30s, 60s, 120s, 240s, capped at 300s).
  * Zero Android imports; never stores or logs plaintext PINs.
  */
 public final class PinCrypto {
@@ -25,7 +26,8 @@ public final class PinCrypto {
     private static final int MAX_SALT_HEX_LENGTH = 256;
     private static final long BACKOFF_STEP_MS = 30000L;
     private static final long MAX_BACKOFF_MS = 300000L;
-    private static final int FREE_FAILURES = 5;
+    /** Failures 1..4 are free; the 5th consecutive failure starts the lockout. */
+    private static final int FREE_FAILURES = 4;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
@@ -98,16 +100,19 @@ public final class PinCrypto {
         }
     }
 
-    /** Returns lockout duration in ms for a consecutive failure count. */
+    /**
+     * Returns lockout duration in ms for a consecutive failure count:
+     * <=4 -> 0; 5 -> 30s; 6 -> 60s; 7 -> 120s; 8 -> 240s; 9+ -> 300s cap.
+     */
     public static long lockoutDurationMs(int consecutiveFailures) {
         if (consecutiveFailures <= FREE_FAILURES) {
             return 0L;
         }
-        int over = consecutiveFailures - FREE_FAILURES;
-        if (over >= 5) {
+        int step = consecutiveFailures - FREE_FAILURES;
+        if (step >= 5) {
             return MAX_BACKOFF_MS;
         }
-        long duration = BACKOFF_STEP_MS << (over - 1);
+        long duration = BACKOFF_STEP_MS << (step - 1);
         return Math.min(duration, MAX_BACKOFF_MS);
     }
 
@@ -192,7 +197,8 @@ public final class PinCrypto {
 
     /**
      * Pure lockout state machine persisted by the launcher preferences layer.
-     * Failures 1..5 never lock; 6+ apply 30s/60s/120s/240s/300s backoff.
+     * Failures 1..4 never lock; the 5th failure locks for 30s, then
+     * 6th/7th/8th/9th+ apply 60s/120s/240s/300s backoff.
      */
     public static final class LockoutState {
         public int failures;

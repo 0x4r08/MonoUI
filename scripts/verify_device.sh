@@ -90,7 +90,7 @@ dump_contains_granted() {
     text_matches "android\\.permission\\.${perm}: granted=true" "$dump"
 }
 
-FORBIDDEN_PERMISSION_REGEX='android\.permission\.(INTERNET|WRITE_SECURE_SETTINGS|QUERY_ALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE|READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|REQUEST_DELETE_PACKAGES|RECEIVE_BOOT_COMPLETED|FOREGROUND_SERVICE[^:[:space:]]*)|moe\.shizuku\.manager\.permission\.API_V23'
+FORBIDDEN_PERMISSION_REGEX='android\.permission\.(INTERNET|WRITE_SECURE_SETTINGS|QUERY_ALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE|SCHEDULE_EXACT_ALARM|ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION|READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|REQUEST_DELETE_PACKAGES|RECEIVE_BOOT_COMPLETED|FOREGROUND_SERVICE[^:[:space:]]*)|moe\.shizuku\.manager\.permission\.API_V23'
 
 dump_contains_forbidden() {
     local dump="$1"
@@ -254,17 +254,18 @@ try:
 except Exception:
     sys.exit(2)
 texts = []
-classes = []
 for node in root.iter("node"):
     text = node.attrib.get("text", "") or ""
     desc = node.attrib.get("content-desc", "") or ""
     texts.append(text + " " + desc)
-    classes.append(node.attrib.get("class", "") or "")
 joined = "\n".join(texts)
+lowered = joined.lower()
 has_clock = bool(re.search(r"\b\d{1,2}:\d{2}\b", joined))
-has_search = "search apps" in joined.lower() or "search" in joined.lower()
-if not has_clock or not has_search:
-    print("clock=" + str(has_clock) + " search=" + str(has_search), file=sys.stderr)
+has_search = "search all apps" in lowered or "search apps" in lowered
+has_home_page = "home page" in lowered
+if not has_clock or not has_search or not has_home_page:
+    print("clock=" + str(has_clock) + " search=" + str(has_search)
+        + " homePage=" + str(has_home_page), file=sys.stderr)
     sys.exit(1)
 sys.exit(0)
 PY
@@ -277,17 +278,195 @@ PY
     if (( VIEW_W <= 0 || VIEW_H <= 0 )); then
         fail "Invalid viewport bounds: ${VIEW_W}x${VIEW_H}."
     fi
+
+    # Swipe up on the empty Home center to open the Auto-Categorized App Page.
     local swipe_x=$(( VIEW_W / 2 ))
-    local swipe_start=$(( VIEW_H * 3 / 4 ))
-    local swipe_end=$(( VIEW_H / 4 ))
+    local swipe_start=$(( VIEW_H * 55 / 100 ))
+    local swipe_end=$(( VIEW_H * 15 / 100 ))
     "$ADB" shell input swipe "$swipe_x" "$swipe_start" "$swipe_x" "$swipe_end" 300 \
         >/dev/null 2>&1 || true
     sleep 1
-    local drawer_xml=""
-    if ! drawer_xml="$(check_dump_ui)"; then
-        fail "Could not dump App Drawer UI hierarchy."
+    local app_xml=""
+    if ! app_xml="$(check_dump_ui)"; then
+        fail "Could not dump App Page UI hierarchy."
     fi
-    python3 - "$drawer_xml" <<'PY'
+    python3 - "$app_xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+texts = []
+has_grid = False
+for node in root.iter("node"):
+    text = node.attrib.get("text", "") or ""
+    desc = node.attrib.get("content-desc", "") or ""
+    texts.append(text + " " + desc)
+    cls = node.attrib.get("class", "") or ""
+    if "GridView" in cls or "ListView" in cls:
+        has_grid = True
+joined = "\n".join(texts)
+lowered = joined.lower()
+has_app_page = "app page" in lowered
+has_search_trigger = "search all apps" in lowered or "search apps or calculate" in lowered
+has_initial_tabs = "category tab all" in lowered and "category tab communication" in lowered
+if not has_grid or not has_app_page or not has_search_trigger or not has_initial_tabs:
+    print("grid=" + str(has_grid) + " appPage=" + str(has_app_page)
+        + " searchTrigger=" + str(has_search_trigger)
+        + " initialTabs=" + str(has_initial_tabs), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+
+    # Category tabs live in a horizontally scrollable thumb-zone strip; swipe the
+    # tab row and collect labels across dumps so all core tabs + Hidden are reachable.
+    local TAB_LABELS="Communication,Internet,Games,Media,Utilities,Settings,All,Hidden"
+    local found_tabs=""
+    found_tabs="$(python3 - "$app_xml" "$TAB_LABELS" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+required = [item for item in sys.argv[2].split(",") if item]
+joined = []
+for node in root.iter("node"):
+    joined.append(node.attrib.get("text", "") or "")
+    joined.append(node.attrib.get("content-desc", "") or "")
+text = "\n".join(joined).lower()
+print(",".join(label for label in required if label.lower() in text))
+PY
+)"
+    local tab_y=""
+    tab_y="$(python3 - "$app_xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+for node in root.iter("node"):
+    text = node.attrib.get("text", "") or ""
+    desc = node.attrib.get("content-desc", "") or ""
+    if text != "All" and desc != "Category tab All":
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not match:
+        continue
+    x1, y1, x2, y2 = (int(value) for value in match.groups())
+    if x2 > x1 and y2 > y1:
+        print((y1 + y2) // 2)
+        sys.exit(0)
+sys.exit(1)
+PY
+)" || fail "Could not locate App Page tab strip."
+    local tab_step=3
+    while (( tab_step > 0 )); do
+        if python3 - "$found_tabs" "$TAB_LABELS" <<'PY'
+import sys
+found = {item for item in sys.argv[1].split(",") if item}
+required = {item for item in sys.argv[2].split(",") if item}
+sys.exit(0 if required.issubset(found) else 1)
+PY
+        then
+            break
+        fi
+        local tab_start=$(( VIEW_W * 88 / 100 ))
+        local tab_end=$(( VIEW_W * 12 / 100 ))
+        "$ADB" shell input swipe "$tab_start" "$tab_y" "$tab_end" "$tab_y" 350 \
+            >/dev/null 2>&1 || true
+        sleep 1
+        local tabs_xml=""
+        if ! tabs_xml="$(check_dump_ui)"; then
+            fail "Could not dump App Page tabs after horizontal swipe."
+        fi
+        found_tabs="$(python3 - "$found_tabs" "$tabs_xml" "$TAB_LABELS" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+found = {item for item in sys.argv[1].split(",") if item}
+required = [item for item in sys.argv[3].split(",") if item]
+try:
+    root = ET.parse(sys.argv[2]).getroot()
+except Exception:
+    sys.exit(2)
+joined = []
+for node in root.iter("node"):
+    joined.append(node.attrib.get("text", "") or "")
+    joined.append(node.attrib.get("content-desc", "") or "")
+text = "\n".join(joined).lower()
+for label in required:
+    if label.lower() in text:
+        found.add(label)
+print(",".join(sorted(found)))
+PY
+)"
+        tab_step=$(( tab_step - 1 ))
+    done
+    if ! python3 - "$found_tabs" "$TAB_LABELS" <<'PY'
+import sys
+found = {item for item in sys.argv[1].split(",") if item}
+required = {item for item in sys.argv[2].split(",") if item}
+missing = sorted(required - found)
+if missing:
+    print("missingTabs=" + ",".join(missing), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+    then
+        fail "App Page category tabs unreachable via horizontal tab strip swipe (found=${found_tabs})."
+    fi
+    # Return the tab strip to its start before opening Search/Calculator.
+    "$ADB" shell input swipe "$(( VIEW_W * 12 / 100 ))" "$tab_y" \
+        "$(( VIEW_W * 88 / 100 ))" "$tab_y" 250 >/dev/null 2>&1 || true
+    sleep 1
+
+    # Tap the App Page search trigger and verify Search + offline Calculator overlay.
+    local tap_xy=""
+    if ! tap_xy="$(python3 - "$app_xml" "$VIEW_W" "$VIEW_H" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+xml_path, view_w, view_h = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+try:
+    root = ET.parse(xml_path).getroot()
+except Exception:
+    sys.exit(2)
+for node in root.iter("node"):
+    desc = node.attrib.get("content-desc", "") or ""
+    text = node.attrib.get("text", "") or ""
+    if desc != "Search all apps" and "Search apps or calculate" not in text:
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not match:
+        continue
+    x1, y1, x2, y2 = (int(value) for value in match.groups())
+    if x2 <= x1 or y2 <= y1 or x1 >= view_w or y1 >= view_h:
+        continue
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+sys.exit(1)
+PY
+)"; then
+        fail "Could not locate Search/Calculator trigger on App Page."
+    fi
+    local TAP_X TAP_Y
+    read -r TAP_X TAP_Y <<<"$tap_xy"
+    "$ADB" shell input tap "$TAP_X" "$TAP_Y" >/dev/null 2>&1 \
+        || fail "Failed to tap Search/Calculator trigger."
+    sleep 1
+    local overlay_xml=""
+    if ! overlay_xml="$(check_dump_ui)"; then
+        fail "Could not dump Search/Calculator overlay hierarchy."
+    fi
+    python3 - "$overlay_xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -301,13 +480,111 @@ for node in root.iter("node"):
     cls = node.attrib.get("class", "") or ""
     if "EditText" in cls:
         found_search_field = True
-    if "ListView" in cls or "RecyclerView" in cls:
+    if "ListView" in cls:
         found_list = True
 if not found_search_field or not found_list:
-    print("searchField=" + str(found_search_field) + " list=" + str(found_list), file=sys.stderr)
+    print("searchField=" + str(found_search_field) + " list=" + str(found_list),
+        file=sys.stderr)
     sys.exit(1)
 sys.exit(0)
 PY
+    "$ADB" shell input text "2+3" >/dev/null 2>&1 \
+        || fail "Failed to type calculator expression."
+    sleep 1
+    local calc_xml=""
+    if ! calc_xml="$(check_dump_ui)"; then
+        fail "Could not dump live Calculator result hierarchy."
+    fi
+    python3 - "$calc_xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+texts = []
+has_calc_desc = False
+for node in root.iter("node"):
+    texts.append(node.attrib.get("text", "") or "")
+    if (node.attrib.get("content-desc", "") or "") == "Calculator result":
+        has_calc_desc = True
+joined = "\n".join(texts)
+if "= 5" not in joined or not has_calc_desc:
+    print("calcMissing=(=5:" + str("= 5" in joined) + ", desc:" + str(has_calc_desc) + ")",
+        file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+
+    # Close overlay via its Close pill, Back to Home, then Back on clean Home must not exit.
+    local close_xy=""
+    if close_xy="$(python3 - "$calc_xml" "$VIEW_W" "$VIEW_H" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+xml_path, view_w, view_h = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+try:
+    root = ET.parse(xml_path).getroot()
+except Exception:
+    sys.exit(2)
+for node in root.iter("node"):
+    desc = node.attrib.get("content-desc", "") or ""
+    text = node.attrib.get("text", "") or ""
+    if desc != "Close search overlay" and text != "Close":
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not match:
+        continue
+    x1, y1, x2, y2 = (int(value) for value in match.groups())
+    if x2 <= x1 or y2 <= y1 or x1 >= view_w or y1 >= view_h:
+        continue
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+sys.exit(1)
+PY
+)"; then
+        local CLOSE_X CLOSE_Y
+        read -r CLOSE_X CLOSE_Y <<<"$close_xy"
+        "$ADB" shell input tap "$CLOSE_X" "$CLOSE_Y" >/dev/null 2>&1 || true
+    fi
+    sleep 1
+    "$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
+    sleep 1
+    local back_home_xml=""
+    if ! back_home_xml="$(check_dump_ui)"; then
+        fail "Could not dump Home Page after predictive back."
+    fi
+    python3 - "$back_home_xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(2)
+texts = []
+for node in root.iter("node"):
+    texts.append((node.attrib.get("text", "") or "") + " "
+        + (node.attrib.get("content-desc", "") or ""))
+joined = "\n".join(texts)
+lowered = joined.lower()
+has_clock = bool(re.search(r"\b\d{1,2}:\d{2}\b", joined))
+if "home page" not in lowered or not has_clock or "search" not in lowered:
+    print("back did not return to Home Page", file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+    "$ADB" shell input keyevent 4 >/dev/null 2>&1 || true
+    sleep 1
+    local resumed=""
+    resumed="$("$ADB" shell dumpsys activity activities 2>/dev/null | tr -d '\r')" || true
+    if ! grep -E 'ResumedActivity|topResumedActivity' <<<"$resumed" \
+        | grep -F 'com.monoui.app/.MonoHomeActivity' >/dev/null; then
+        fail "Back on clean Home exited or displaced MonoHomeActivity."
+    fi
 }
 
 verify_live_wallpaper_registered() {
@@ -403,6 +680,10 @@ PY
         "android.permission.QUERY_ALL_PACKAGES" \
         "android.permission.WRITE_SECURE_SETTINGS" \
         "android.permission.BIND_ACCESSIBILITY_SERVICE" \
+        "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" \
+        "android.permission.SCHEDULE_EXACT_ALARM" \
+        "android.permission.ACCESS_FINE_LOCATION" \
+        "android.permission.ACCESS_COARSE_LOCATION" \
         "android.permission.READ_MEDIA_IMAGES" \
         "android.permission.REQUEST_DELETE_PACKAGES" \
         "moe.shizuku.manager.permission.API_V23"; do
@@ -540,7 +821,7 @@ assert_no_pattern "ANR in ${PACKAGE}" "ANR (MainActivity)"
 assert_no_pattern "SecurityException" "SecurityException (MainActivity)"
 log "MainActivity cold launch: zero FATAL EXCEPTION / ANR / SecurityException."
 
-# 4. Launch MonoHomeActivity directly and verify clock, search bar, app drawer.
+# 4. Launch MonoHomeActivity and verify Left Rail Home, App Page tabs, Search/Calculator, predictive back.
 clear_logcat
 start_component "$HOME_COMPONENT"
 sleep 2
@@ -549,7 +830,7 @@ assert_no_pattern "FATAL EXCEPTION|AndroidRuntime.*(FATAL|Shutting down VM)|Proc
     "FATAL EXCEPTION / AndroidRuntime crash (MonoHomeActivity)"
 assert_no_pattern "ANR in ${PACKAGE}" "ANR (MonoHomeActivity)"
 assert_no_pattern "SecurityException" "SecurityException (MonoHomeActivity)"
-log "MonoHomeActivity: clock/search/drawer verified with zero crashes."
+log "MonoHomeActivity: Left Rail Home, App Page tabs, Search/Calculator, and predictive back verified."
 
 # 5. Live wallpaper service registration.
 verify_live_wallpaper_registered
@@ -557,14 +838,21 @@ log "MonoLiveWallpaperService service registration verified."
 
 cat <<'CHECKLIST'
 
-[MonoUI] On-device checklist:
-  [ ] Open MonoUI → Set as Default Home → Home role prompt; verify B&W Home icon grid + clock.
-  [ ] Open app drawer (swipe up or tap search bar); search filters live; long-press → Open/Favorites/Shortcut/App Info.
-  [ ] Long-press app → add favorite (up to 6); uninstall an app and verify it is dropped from favorites.
-  [ ] Change Icon Style to Text Only: dock and drawer show text only (zero icons).
-  [ ] Press Back in drawer: drawer closes, MonoHomeActivity stays alive; press Back on clean Home: MonoHomeActivity stays alive.
-  [ ] Pick a gallery photo, apply a B&W filter; apply pure procedural AMOLED wallpaper; dumpsys wallpaper updates.
-  [ ] Tap Set Live B&W Wallpaper: system live wallpaper preview opens; select MonoUI B&W Wallpaper and verify static rendering.
-  [ ] Tap Open Color Correction: built-in grayscale/Color Correction settings open without crash.
-  [ ] Rotate and test a >=600dp tablet/foldable: centered max-600dp column, zero crash, state preserved.
+[MonoUI] On-device checklist (v2.0.0):
+  [ ] Open MonoUI Studio -> Icon Packs: Built-in Frameless B&W default; install an icon pack export (e.g. Icon Pack Studio Everywhere Transparently) and select it; verify discovered pack + live 4-icon comparison preview.
+  [ ] Optional Force B&W on Pack, Icon Styles (Frameless B&W/Icon Pack/Noir Glyph/Soft Plate/Text Only), Icon Shapes (Frameless/Circle/Squircle/Rounded), Icon Size 32-64dp.
+  [ ] Uninstall selected icon pack -> MonoUI falls back to frameless icons without losing slots.
+  [ ] Open MonoUI -> Set as Default Home -> Home role prompt; verify LEFT_RAIL Home (clock, date, alarm line, vertical rail, bottom 2x5 grid, search pill).
+  [ ] Studio -> Home Layout & Gestures: switch Left Rail / Classic Grid / Bottom Reach / Arch Dock; toggle Widget Page, Alarm Line, Ultra Immersive; adjust blur (0-32px) and scrim (0-85%).
+  [ ] Swipe Widget Page <-> Home <-> App Page; swipe up on Home opens App Page; swipe down opens Search/Calculator; pinch toggles Edit Mode.
+  [ ] App Page tabs: All, Communication, Internet, Games, Media, Utilities, Settings, custom, Hidden (PIN-gated).
+  [ ] Long-press an app: Open / Add to Home / Move to Category / Create Custom Category / Hide / Create B&W Shortcut / App Info.
+  [ ] Set a 4-digit Hidden Apps PIN, hide an app, verify it disappears from visible tabs, wrong PIN shows Wrong PIN/lockout after 5 failures, correct PIN reveals it.
+  [ ] Create a folder from a Home slot, open it, launch app, edit/remove folder.
+  [ ] Configure a double-tap secondary app; open Search overlay and type (24+6)*3 -> = 90 (tap copies); type 1/0 -> Undefined.
+  [ ] Widgets: add header weather widget in Edit Mode, add Widget Page widgets, create a 2-item Widget Stack and cycle it, bind a double-tap popup widget, remove widgets and verify no leak/crash.
+  [ ] Press Back: closes dialog -> closes Search/Calculator -> exits Edit Mode -> returns to Home Page -> consumes Back on clean Home without exiting.
+  [ ] B&W Wallpaper Studio: pick gallery photo, apply B&W filter, apply procedural AMOLED wallpaper (Matte/Noise chip labels clean on 360dp), Set Live B&W Wallpaper.
+  [ ] Tap Open Color Correction and Open Wallpaper & Style: built-in/OEM screens open without crash.
+  [ ] Rotate and test a >=600dp tablet/foldable: centered max-600dp column, zero crash, state preserved; send RUNNING_CRITICAL trim and scroll App Page with zero recycled-bitmap crash.
 CHECKLIST

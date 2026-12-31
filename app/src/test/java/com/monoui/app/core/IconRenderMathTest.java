@@ -9,7 +9,6 @@ import static org.junit.Assert.fail;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -32,19 +31,18 @@ public class IconRenderMathTest {
 
     @Test
     public void iconVisualStylesHaveStableLabelsAndNames() {
-        assertEquals("Frameless B&W", IconRenderMath.IconVisualStyle.FRAMELESS_AUTO.label);
-        assertEquals("Icon Pack", IconRenderMath.IconVisualStyle.EXTERNAL_PACK.label);
-        assertEquals("Noir Glyph", IconRenderMath.IconVisualStyle.NOIR_GLYPH.label);
-        assertEquals("Soft Plate", IconRenderMath.IconVisualStyle.LEGACY_BOXED.label);
-        assertEquals("Text Only", IconRenderMath.IconVisualStyle.TEXT_ONLY.label);
-
-        assertTrue(Arrays.asList(IconRenderMath.IconVisualStyle.values())
-            .containsAll(Arrays.asList(
-                IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
-                IconRenderMath.IconVisualStyle.EXTERNAL_PACK,
-                IconRenderMath.IconVisualStyle.NOIR_GLYPH,
-                IconRenderMath.IconVisualStyle.LEGACY_BOXED,
-                IconRenderMath.IconVisualStyle.TEXT_ONLY)));
+        IconRenderMath.IconVisualStyle[] styles = IconRenderMath.IconVisualStyle.values();
+        assertEquals(5, styles.length);
+        assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO, styles[0]);
+        assertEquals(IconRenderMath.IconVisualStyle.EXTERNAL_PACK, styles[1]);
+        assertEquals(IconRenderMath.IconVisualStyle.NOIR_GLYPH, styles[2]);
+        assertEquals(IconRenderMath.IconVisualStyle.LEGACY_BOXED, styles[3]);
+        assertEquals(IconRenderMath.IconVisualStyle.TEXT_ONLY, styles[4]);
+        assertEquals("Frameless B&W", styles[0].label);
+        assertEquals("Icon Pack", styles[1].label);
+        assertEquals("Noir Glyph", styles[2].label);
+        assertEquals("Soft Plate", styles[3].label);
+        assertEquals("Text Only", styles[4].label);
 
         assertEquals(IconRenderMath.IconVisualStyle.FRAMELESS_AUTO,
             IconRenderMath.IconVisualStyle.fromString("FRAMELESS_AUTO"));

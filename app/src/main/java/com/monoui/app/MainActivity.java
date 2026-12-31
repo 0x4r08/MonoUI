@@ -23,12 +23,16 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.monoui.app.core.ApiCapabilities;
+import com.monoui.app.core.HomeLayoutMath;
+import com.monoui.app.core.IconGrayscaleRenderer;
 import com.monoui.app.core.IconRenderMath;
 import com.monoui.app.core.MonoPreferences;
 import com.monoui.app.core.OemProfile;
 import com.monoui.app.core.SystemSettingsNavigator;
 import com.monoui.app.core.WallpaperEngine;
 import com.monoui.app.core.WallpaperMath;
+import com.monoui.app.ui.HomeLayoutSectionView;
+import com.monoui.app.ui.IconPackSectionView;
 import com.monoui.app.ui.LauncherAndToolsSectionView;
 import com.monoui.app.ui.PreviewCard;
 import com.monoui.app.ui.UiFactory;
@@ -54,6 +58,10 @@ public class MainActivity extends Activity {
     private static final String STATE_HOME_SCRIM = "state_home_scrim";
     private static final String STATE_LIVE_SEED = "state_live_seed";
     private static final String STATE_AUTO_LAUNCH = "state_auto_launch";
+    private static final String STATE_ICON_SHAPE = "state_icon_shape";
+    private static final String STATE_ICON_SIZE_DP = "state_icon_size_dp";
+    private static final String STATE_ICON_SCALE_PERCENT = "state_icon_scale_percent";
+    private static final String STATE_LAYOUT_PRESET = "state_layout_preset";
 
     private static final String STATUS_HOME_ACTIVE = "B&W Home Active";
     private static final String STATUS_STUDIO_MODE = "Studio Mode";
@@ -75,6 +83,8 @@ public class MainActivity extends Activity {
     private MonoPreferences preferences;
     private WallpaperEngine wallpaperEngine;
     private PreviewCard previewCard;
+    private IconPackSectionView iconPackSectionView;
+    private HomeLayoutSectionView homeLayoutSectionView;
     private LauncherAndToolsSectionView launcherAndToolsSectionView;
     private WallpaperSectionView wallpaperSectionView;
     private TextView statusBadge;
@@ -89,7 +99,12 @@ public class MainActivity extends Activity {
     private WallpaperMath.LiveColorSeed selectedLiveSeed = WallpaperMath.LiveColorSeed.PURE_DARK;
     private MonoPreferences.WallpaperMode selectedMode = MonoPreferences.WallpaperMode.PROCEDURAL;
     private IconRenderMath.IconVisualStyle selectedIconStyle =
-        IconRenderMath.IconVisualStyle.MONO_LIGHT;
+        IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
+    private IconRenderMath.IconShape selectedIconShape = IconRenderMath.IconShape.FRAMELESS;
+    private int selectedIconSizeDp = 46;
+    private int selectedIconScalePercent = 100;
+    private HomeLayoutMath.HomeLayoutPreset selectedLayoutPreset =
+        HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL;
     private int homeScrimPercent = DEFAULT_SCRIM_PERCENT;
     private boolean autoLaunchSingleMatch;
     private boolean isSyncingUi;
@@ -182,6 +197,23 @@ public class MainActivity extends Activity {
         previewCard.setLayoutParams(previewParams);
         mainContent.addView(previewCard);
 
+        addSectionLabel(mainContent, "ICON PACKS", SECTION_GAP_DP);
+        iconPackSectionView = new IconPackSectionView(this, preferences, this::onIconConfigChanged);
+        LinearLayout.LayoutParams iconPackParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        iconPackParams.topMargin = UiFactory.dp(this, CARD_GAP_DP);
+        iconPackSectionView.setLayoutParams(iconPackParams);
+        mainContent.addView(iconPackSectionView);
+
+        addSectionLabel(mainContent, "HOME LAYOUT & GESTURES", SECTION_GAP_DP);
+        homeLayoutSectionView = new HomeLayoutSectionView(
+            this, preferences, this::onLayoutConfigChanged);
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        layoutParams.topMargin = UiFactory.dp(this, CARD_GAP_DP);
+        homeLayoutSectionView.setLayoutParams(layoutParams);
+        mainContent.addView(homeLayoutSectionView);
+
         addSectionLabel(mainContent, "B&W HOME LAUNCHER & TOOLS", SECTION_GAP_DP);
         launcherAndToolsSectionView = new LauncherAndToolsSectionView(this,
             new LauncherAndToolsSectionView.Listener() {
@@ -193,31 +225,6 @@ public class MainActivity extends Activity {
                 @Override
                 public void onOpenBwHomeRequested() {
                     openBwHome();
-                }
-
-                @Override
-                public void onIconStyleChanged(IconRenderMath.IconVisualStyle style) {
-                    if (isSyncingUi) {
-                        return;
-                    }
-                    selectedIconStyle = style != null
-                        ? style : IconRenderMath.IconVisualStyle.MONO_LIGHT;
-                    persistStateToPreferences();
-                    if (previewCard != null) {
-                        previewCard.setStyle(selectedIconStyle);
-                    }
-                }
-
-                @Override
-                public void onHomeScrimChanged(int percent) {
-                    if (isSyncingUi) {
-                        return;
-                    }
-                    homeScrimPercent = clampScrim(percent);
-                    persistStateToPreferences();
-                    if (previewCard != null) {
-                        previewCard.setScrimPercent(homeScrimPercent);
-                    }
                 }
 
                 @Override
@@ -394,6 +401,10 @@ public class MainActivity extends Activity {
         selectedLiveSeed = preferences.getLiveColorSeed();
         selectedMode = preferences.getWallpaperMode();
         selectedIconStyle = preferences.getIconStyle();
+        selectedIconShape = preferences.getIconShape();
+        selectedIconSizeDp = preferences.getIconSizeDp();
+        selectedIconScalePercent = preferences.getIconScalePercent();
+        selectedLayoutPreset = preferences.getHomeLayoutPreset();
         homeScrimPercent = clampScrim(preferences.getHomeScrimPercent());
         autoLaunchSingleMatch = preferences.getAutoLaunchSingleMatch();
         pickedUri = parseUri(preferences.getLastPhotoUri());
@@ -446,21 +457,33 @@ public class MainActivity extends Activity {
         if (state.containsKey(STATE_WALLPAPER_URI)) {
             pickedUri = parseUri(state.getString(STATE_WALLPAPER_URI));
         }
+        if (state.containsKey(STATE_ICON_SHAPE)) {
+            selectedIconShape = parseEnum(
+                IconRenderMath.IconShape.class,
+                state.getString(STATE_ICON_SHAPE),
+                selectedIconShape);
+        }
+        if (state.containsKey(STATE_ICON_SIZE_DP)) {
+            selectedIconSizeDp = IconRenderMath.clampIconSizeDp(
+                state.getInt(STATE_ICON_SIZE_DP, selectedIconSizeDp));
+        }
+        if (state.containsKey(STATE_ICON_SCALE_PERCENT)) {
+            selectedIconScalePercent = IconRenderMath.clampIconScalePercent(
+                state.getInt(STATE_ICON_SCALE_PERCENT, selectedIconScalePercent));
+        }
+        if (state.containsKey(STATE_LAYOUT_PRESET)) {
+            selectedLayoutPreset = HomeLayoutMath.HomeLayoutPreset.fromString(
+                state.getString(STATE_LAYOUT_PRESET));
+        }
     }
 
     private void applyStateToViews() {
         isSyncingUi = true;
         try {
-            if (previewCard != null) {
-                previewCard.setStyle(selectedIconStyle);
-                previewCard.setLiveSeed(selectedLiveSeed);
-                previewCard.setScrimPercent(homeScrimPercent);
-            }
+            applyPreviewState();
             if (launcherAndToolsSectionView != null) {
                 launcherAndToolsSectionView.setDefaultHome(
                     SystemSettingsNavigator.isDefaultHome(this));
-                launcherAndToolsSectionView.setIconStyle(selectedIconStyle);
-                launcherAndToolsSectionView.setHomeScrimPercent(homeScrimPercent);
                 launcherAndToolsSectionView.setAutoLaunchEnabled(autoLaunchSingleMatch);
                 launcherAndToolsSectionView.setOemFamily(oemFamily);
             }
@@ -473,6 +496,47 @@ public class MainActivity extends Activity {
         } finally {
             isSyncingUi = false;
         }
+    }
+
+    private void onIconConfigChanged() {
+        if (preferences == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        selectedIconStyle = preferences.getIconStyle();
+        selectedIconShape = preferences.getIconShape();
+        selectedIconSizeDp = preferences.getIconSizeDp();
+        selectedIconScalePercent = preferences.getIconScalePercent();
+        applyPreviewState();
+    }
+
+    private void onLayoutConfigChanged() {
+        if (preferences == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        selectedLayoutPreset = preferences.getHomeLayoutPreset();
+        homeScrimPercent = clampScrim(preferences.getHomeScrimPercent());
+        applyPreviewState();
+    }
+
+    private int computeLauncherTint() {
+        boolean lightSeed = selectedMode == MonoPreferences.WallpaperMode.PROCEDURAL
+            && !selectedLiveSeed.darkBackground;
+        return lightSeed
+            ? IconGrayscaleRenderer.TINT_BLACK : IconGrayscaleRenderer.TINT_WHITE;
+    }
+
+    private void applyPreviewState() {
+        if (previewCard == null) {
+            return;
+        }
+        previewCard.setStyle(selectedIconStyle);
+        previewCard.setLiveSeed(selectedLiveSeed);
+        previewCard.setScrimPercent(homeScrimPercent);
+        previewCard.setLayoutPreset(selectedLayoutPreset);
+        previewCard.setIconShape(selectedIconShape);
+        previewCard.setIconSizeDp(selectedIconSizeDp);
+        previewCard.setIconScalePercent(selectedIconScalePercent);
+        previewCard.setTint(computeLauncherTint());
     }
 
     private void persistStateToPreferences() {
@@ -500,6 +564,18 @@ public class MainActivity extends Activity {
         }
         if (preferences.getIconStyle() != selectedIconStyle) {
             preferences.setIconStyle(selectedIconStyle);
+        }
+        if (preferences.getIconShape() != selectedIconShape) {
+            preferences.setIconShape(selectedIconShape);
+        }
+        if (preferences.getIconSizeDp() != selectedIconSizeDp) {
+            preferences.setIconSizeDp(selectedIconSizeDp);
+        }
+        if (preferences.getIconScalePercent() != selectedIconScalePercent) {
+            preferences.setIconScalePercent(selectedIconScalePercent);
+        }
+        if (preferences.getHomeLayoutPreset() != selectedLayoutPreset) {
+            preferences.setHomeLayoutPreset(selectedLayoutPreset);
         }
         if (preferences.getHomeScrimPercent() != homeScrimPercent) {
             preferences.setHomeScrimPercent(homeScrimPercent);
@@ -621,11 +697,7 @@ public class MainActivity extends Activity {
         boolean proceduralChanged = pickedUri == null && oldProcedural != selectedProcedural;
         boolean previewSourceChanged = uriChanged || filterChanged || proceduralChanged;
         persistStateToPreferences();
-        if (previewCard != null) {
-            previewCard.setStyle(selectedIconStyle);
-            previewCard.setLiveSeed(selectedLiveSeed);
-            previewCard.setScrimPercent(homeScrimPercent);
-        }
+        applyPreviewState();
         if (previewSourceChanged) {
             refreshWallpaperPreview();
         }
@@ -712,6 +784,7 @@ public class MainActivity extends Activity {
                         preferences.setLiveColorSeed(selectedLiveSeed);
                         preferences.notifyLiveWallpaperChanged();
                         persistStateToPreferences();
+                        applyPreviewState();
                         boolean opened = SystemSettingsNavigator.openLiveWallpaperPicker(
                             this, new ComponentName(this, MonoLiveWallpaperService.class));
                         if (!opened) {
@@ -739,6 +812,7 @@ public class MainActivity extends Activity {
             preferences.setLiveColorSeed(selectedLiveSeed);
             preferences.notifyLiveWallpaperChanged();
             persistStateToPreferences();
+            applyPreviewState();
             wallpaperSectionView.finishLiveApply();
             boolean opened = SystemSettingsNavigator.openLiveWallpaperPicker(
                 this, new ComponentName(this, MonoLiveWallpaperService.class));
@@ -855,6 +929,18 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshHeader();
+        if (homeLayoutSectionView != null) {
+            homeLayoutSectionView.refreshFromPreferences();
+        }
+        if (preferences != null) {
+            selectedIconStyle = preferences.getIconStyle();
+            selectedIconShape = preferences.getIconShape();
+            selectedIconSizeDp = preferences.getIconSizeDp();
+            selectedIconScalePercent = preferences.getIconScalePercent();
+            selectedLayoutPreset = preferences.getHomeLayoutPreset();
+            homeScrimPercent = clampScrim(preferences.getHomeScrimPercent());
+            applyPreviewState();
+        }
     }
 
     @Override
@@ -880,6 +966,10 @@ public class MainActivity extends Activity {
         outState.putString(STATE_WALLPAPER_URI, pickedUri != null ? pickedUri.toString() : null);
         outState.putString(STATE_WALLPAPER_MODE, selectedMode.name());
         outState.putString(STATE_ICON_STYLE, selectedIconStyle.name());
+        outState.putString(STATE_ICON_SHAPE, selectedIconShape.name());
+        outState.putInt(STATE_ICON_SIZE_DP, selectedIconSizeDp);
+        outState.putInt(STATE_ICON_SCALE_PERCENT, selectedIconScalePercent);
+        outState.putString(STATE_LAYOUT_PRESET, selectedLayoutPreset.name());
         outState.putInt(STATE_HOME_SCRIM, homeScrimPercent);
         outState.putString(STATE_LIVE_SEED, selectedLiveSeed.name());
         outState.putBoolean(STATE_AUTO_LAUNCH, autoLaunchSingleMatch);
@@ -904,6 +994,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         previewRequestId++;
+        if (iconPackSectionView != null) {
+            iconPackSectionView.release();
+        }
+        if (homeLayoutSectionView != null) {
+            homeLayoutSectionView.release();
+        }
         if (previewCard != null) {
             previewCard.clearBackdrop();
         }

@@ -5,53 +5,63 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.format.DateFormat;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextClock;
 import android.widget.TextView;
 
 import com.monoui.app.core.ColorMath;
+import com.monoui.app.core.HomeLayoutMath;
 import com.monoui.app.core.IconRenderMath;
 import com.monoui.app.core.WallpaperMath;
 
+import java.util.List;
+
 /**
- * Live B&W Home preview: wallpaper backdrop (async engine preview or deterministic
- * seed fallback), minimalist clock, four mock app icons reflecting the active
- * IconVisualStyle, and live LiveColorSeed palette accents. The caller owns the
- * backdrop bitmap and must clear the view before recycling it.
+ * Live B&W Home preview: wallpaper backdrop + scrim behind a mini Smart Launcher
+ * 6 layout (LEFT_RAIL or selected preset) with frameless transparent mock icons,
+ * clock, date, live seed palette, and style pill. The caller owns the backdrop
+ * bitmap and must clear this view before recycling it.
  */
 public final class PreviewCard extends LinearLayout {
 
     private static final float CARD_RADIUS_DP = 16f;
     private static final float BORDER_STROKE_DP = 1f;
     private static final float CARD_PADDING_DP = 16f;
-    private static final float HEADER_GAP_DP = 4f;
-    private static final float ICON_ROW_TOP_DP = 18f;
-    private static final float ICON_SIZE_DP = 46f;
-    private static final float ICON_GAP_DP = 12f;
-    private static final float BOTTOM_ROW_TOP_DP = 16f;
+    private static final float HEADER_GAP_DP = 2f;
+    private static final float STAGE_HEIGHT_DP = 210f;
+    private static final float STAGE_TOP_DP = 8f;
+    private static final float BOTTOM_ROW_TOP_DP = 10f;
     private static final float PALETTE_DOT_RADIUS_DP = 6f;
     private static final float PALETTE_DOT_GAP_DP = 5f;
     private static final float PALETTE_VIEW_WIDTH_DP = 52f;
     private static final float PALETTE_VIEW_HEIGHT_DP = 20f;
     private static final float ACCENT_PILL_PADDING_H_DP = 10f;
     private static final float ACCENT_PILL_PADDING_V_DP = 4f;
+    private static final float STYLE_PILL_RADIUS_DP = 12f;
+    private static final int STYLE_PILL_FILL = 0x99111111;
+    private static final int STYLE_PILL_STROKE = 0xFF3A3A3A;
     private static final int DEFAULT_SCRIM = 45;
     private static final int MAX_SCRIM = 85;
     private static final int FALLBACK_DARK_BASE = 0xFF202020;
     private static final int FALLBACK_ACCENT_ALPHA = 0x80;
     private static final int FALLBACK_SECONDARY_ALPHA = 0x55;
-    private static final int STYLE_PILL_FILL = 0x99111111;
-    private static final int STYLE_PILL_STROKE = 0xFF3A3A3A;
-    private static final float STYLE_PILL_RADIUS_DP = 12f;
+    private static final int DEFAULT_ICON_SIZE_DP = 46;
+    private static final int GLYPHS_COUNT = 15;
+    private static final String[] GLYPHS = {
+        "M", "C", "P", "S", "W", "G", "Y", "T", "R", "D", "B", "N", "K", "F", "U"
+    };
 
-    private final LinearLayout iconRow;
-    private final MockAppIconView[] mockIcons = new MockAppIconView[4];
+    private final PreviewStageView stageView;
     private final PaletteDotsView paletteDots;
     private final TextView seedLabel;
     private final TextView stylePill;
@@ -72,8 +82,11 @@ public final class PreviewCard extends LinearLayout {
     private int cachedViewW;
     private int cachedViewH;
     private int scrimPercent = DEFAULT_SCRIM;
-    private IconRenderMath.IconVisualStyle visualStyle = IconRenderMath.IconVisualStyle.MONO_LIGHT;
+    private IconRenderMath.IconVisualStyle visualStyle =
+        IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
     private WallpaperMath.LiveColorSeed liveSeed = WallpaperMath.LiveColorSeed.PURE_DARK;
+    private int iconTint = 0xFFFFFFFF;
+    private boolean explicitTint;
 
     public PreviewCard(Context context) {
         super(context);
@@ -86,13 +99,11 @@ public final class PreviewCard extends LinearLayout {
         borderDrawable = UiFactory.roundedStroke(
             context, 0x00000000, UiFactory.COLOR_BORDER, BORDER_STROKE_DP, CARD_RADIUS_DP);
 
-        // Minimalist clock and date header; TextClock follows the system 12/24h setting.
         TextClock clock = new TextClock(context);
         clock.setFormat12Hour("h:mm");
         clock.setFormat24Hour("HH:mm");
         clock.setTextColor(UiFactory.COLOR_TEXT);
-        clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
-            UiFactory.sp(context, 44f));
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiFactory.sp(context, 40f));
         clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         clock.setLetterSpacing(0.02f);
         addView(clock);
@@ -106,30 +117,13 @@ public final class PreviewCard extends LinearLayout {
         date.setLayoutParams(dateParams);
         addView(date);
 
-        // Four monochrome mock app icons reflecting the active icon style.
-        iconRow = new LinearLayout(context);
-        iconRow.setOrientation(HORIZONTAL);
-        iconRow.setGravity(Gravity.CENTER);
-        iconRow.setBaselineAligned(false);
-        LayoutParams iconRowParams = new LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        iconRowParams.topMargin = UiFactory.dp(context, ICON_ROW_TOP_DP);
-        iconRow.setLayoutParams(iconRowParams);
-        String[] glyphs = {"M", "C", "P", "S"};
-        int iconSize = UiFactory.dp(context, ICON_SIZE_DP);
-        for (int i = 0; i < glyphs.length; i++) {
-            MockAppIconView icon = new MockAppIconView(context, glyphs[i]);
-            LayoutParams iconParams = new LayoutParams(iconSize, iconSize);
-            if (i < glyphs.length - 1) {
-                iconParams.setMarginEnd(UiFactory.dp(context, ICON_GAP_DP));
-            }
-            icon.setLayoutParams(iconParams);
-            mockIcons[i] = icon;
-            iconRow.addView(icon);
-        }
-        addView(iconRow);
+        stageView = new PreviewStageView(context);
+        LayoutParams stageParams = new LayoutParams(
+            LayoutParams.MATCH_PARENT, UiFactory.dp(context, STAGE_HEIGHT_DP));
+        stageParams.topMargin = UiFactory.dp(context, STAGE_TOP_DP);
+        stageView.setLayoutParams(stageParams);
+        addView(stageView);
 
-        // Live seed palette row with style pill and accent pill.
         LinearLayout bottomRow = new LinearLayout(context);
         bottomRow.setOrientation(HORIZONTAL);
         bottomRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -169,7 +163,7 @@ public final class PreviewCard extends LinearLayout {
         bottomRow.addView(accentPill);
 
         stylePill = UiFactory.text(
-            context, IconRenderMath.IconVisualStyle.MONO_LIGHT.label,
+            context, IconRenderMath.IconVisualStyle.FRAMELESS_AUTO.label,
             UiFactory.COLOR_TEXT, 11f, true);
         stylePill.setGravity(Gravity.CENTER);
         stylePill.setPadding(
@@ -178,7 +172,8 @@ public final class PreviewCard extends LinearLayout {
             UiFactory.dp(context, ACCENT_PILL_PADDING_H_DP),
             UiFactory.dp(context, ACCENT_PILL_PADDING_V_DP));
         stylePill.setBackground(UiFactory.roundedStroke(
-            context, STYLE_PILL_FILL, STYLE_PILL_STROKE, BORDER_STROKE_DP, STYLE_PILL_RADIUS_DP));
+            context, STYLE_PILL_FILL, STYLE_PILL_STROKE,
+            BORDER_STROKE_DP, STYLE_PILL_RADIUS_DP));
         bottomRow.addView(stylePill);
         addView(bottomRow);
 
@@ -187,10 +182,6 @@ public final class PreviewCard extends LinearLayout {
         setScrimPercent(DEFAULT_SCRIM);
     }
 
-    /**
-     * Sets the wallpaper backdrop bitmap drawn behind all preview controls. The caller
-     * owns and recycles the bitmap; clear it from this view before recycling.
-     */
     public void setBackdropBitmap(Bitmap bitmap) {
         backdropBitmap = bitmap;
         cachedBitmapW = 0;
@@ -200,37 +191,29 @@ public final class PreviewCard extends LinearLayout {
         invalidate();
     }
 
-    /**
-     * Detaches the backdrop reference so the owner can recycle it safely.
-     */
     public void clearBackdrop() {
         setBackdropBitmap(null);
     }
 
-    /** Refreshes the four mock icons and style label for the active icon style. */
     public void setStyle(IconRenderMath.IconVisualStyle style) {
-        visualStyle = style != null ? style : IconRenderMath.IconVisualStyle.MONO_LIGHT;
-        for (MockAppIconView icon : mockIcons) {
-            if (icon != null) {
-                icon.setStyle(visualStyle);
-            }
-        }
+        visualStyle = style != null
+            ? style : IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
+        stageView.setStyle(visualStyle);
         if (stylePill != null) {
             stylePill.setText(visualStyle.label);
         }
         invalidate();
     }
 
-    /** Refreshes palette accents, fallback backdrop colors and seed label. */
     public void setLiveSeed(WallpaperMath.LiveColorSeed seed) {
         liveSeed = seed != null ? seed : WallpaperMath.LiveColorSeed.PURE_DARK;
         if (paletteDots != null) {
             paletteDots.setSeed(liveSeed);
         }
-        for (MockAppIconView icon : mockIcons) {
-            if (icon != null) {
-                icon.setSeed(liveSeed);
-            }
+        stageView.setSeed(liveSeed);
+        if (!explicitTint) {
+            iconTint = liveSeed.darkBackground ? 0xFFFFFFFF : 0xFF000000;
+            stageView.setTint(iconTint);
         }
         if (seedLabel != null) {
             seedLabel.setText(buildSeedLabel(liveSeed));
@@ -252,12 +235,33 @@ public final class PreviewCard extends LinearLayout {
         invalidate();
     }
 
-    /** Updates how dark the preview scrim is (0..85 percent) without touching wallpaper. */
     public void setScrimPercent(int percent) {
         scrimPercent = Math.max(0, Math.min(MAX_SCRIM, percent));
         scrimPaint.setColor(Color.argb(
             WallpaperMath.clampScrimAlpha(scrimPercent), 0, 0, 0));
         invalidate();
+    }
+
+    public void setLayoutPreset(HomeLayoutMath.HomeLayoutPreset preset) {
+        stageView.setPreset(preset);
+    }
+
+    public void setIconShape(IconRenderMath.IconShape shape) {
+        stageView.setShape(shape);
+    }
+
+    public void setIconSizeDp(int dp) {
+        stageView.setIconSizeDp(IconRenderMath.clampIconSizeDp(dp));
+    }
+
+    public void setIconScalePercent(int percent) {
+        stageView.setGlyphScalePercent(IconRenderMath.clampIconScalePercent(percent));
+    }
+
+    public void setTint(int color) {
+        explicitTint = true;
+        iconTint = color;
+        stageView.setTint(color);
     }
 
     public IconRenderMath.IconVisualStyle getStyle() {
@@ -344,68 +348,242 @@ public final class PreviewCard extends LinearLayout {
         cachedViewH = height;
     }
 
-    /** Custom-drawn mock app icon reflecting the four IconVisualStyle modes. */
+    /** Mini home layout stage placing frameless mock glyphs per selected preset. */
+    private static final class PreviewStageView extends ViewGroup {
+
+        private static final int RAIL_COUNT = 5;
+        private final MockAppIconView[] icons = new MockAppIconView[GLYPHS_COUNT];
+        private final int[] childLeft = new int[GLYPHS_COUNT];
+        private final int[] childTop = new int[GLYPHS_COUNT];
+        private final int[] childSide = new int[GLYPHS_COUNT];
+        private HomeLayoutMath.HomeLayoutPreset preset = HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL;
+        private IconRenderMath.IconShape shape = IconRenderMath.IconShape.FRAMELESS;
+        private int iconSizeDp = DEFAULT_ICON_SIZE_DP;
+        private int glyphScalePercent = 100;
+
+        PreviewStageView(Context context) {
+            super(context);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            for (int i = 0; i < GLYPHS_COUNT; i++) {
+                MockAppIconView icon = new MockAppIconView(context, GLYPHS[i]);
+                icons[i] = icon;
+                addView(icon);
+            }
+        }
+
+        void setPreset(HomeLayoutMath.HomeLayoutPreset preset) {
+            this.preset = preset != null
+                ? preset : HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL;
+            requestLayout();
+            invalidate();
+        }
+
+        void setStyle(IconRenderMath.IconVisualStyle style) {
+            for (MockAppIconView icon : icons) {
+                icon.setStyle(style);
+            }
+        }
+
+        void setSeed(WallpaperMath.LiveColorSeed seed) {
+            for (MockAppIconView icon : icons) {
+                icon.setSeed(seed);
+            }
+        }
+
+        void setShape(IconRenderMath.IconShape shape) {
+            this.shape = shape != null ? shape : IconRenderMath.IconShape.FRAMELESS;
+            for (MockAppIconView icon : icons) {
+                icon.setShape(this.shape);
+            }
+        }
+
+        void setTint(int tint) {
+            for (MockAppIconView icon : icons) {
+                icon.setTint(tint);
+            }
+        }
+
+        void setIconSizeDp(int dp) {
+            iconSizeDp = dp;
+            requestLayout();
+        }
+
+        void setGlyphScalePercent(int percent) {
+            glyphScalePercent = percent;
+            for (MockAppIconView icon : icons) {
+                icon.setGlyphScalePercent(percent);
+            }
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            if (height <= 0) {
+                height = UiFactory.dp(getContext(), STAGE_HEIGHT_DP);
+            }
+            setMeasuredDimension(width, height);
+            computeGeometry(width, height);
+            for (int i = 0; i < GLYPHS_COUNT; i++) {
+                MockAppIconView icon = icons[i];
+                int side = childSide[i];
+                if (side <= 0) {
+                    icon.setVisibility(GONE);
+                    icon.measure(
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY));
+                } else {
+                    icon.setVisibility(VISIBLE);
+                    icon.measure(
+                        MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY));
+                }
+            }
+        }
+
+        private void computeGeometry(int width, int height) {
+            for (int i = 0; i < GLYPHS_COUNT; i++) {
+                childLeft[i] = 0;
+                childTop[i] = 0;
+                childSide[i] = 0;
+            }
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            float baseDp = Math.max(14f, Math.min(34f, iconSizeDp * 0.55f));
+            int baseSide = UiFactory.dp(getContext(), baseDp);
+            if (preset == HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL) {
+                int railSide = Math.min(baseSide, Math.round(height * 0.11f));
+                for (int r = 0; r < RAIL_COUNT; r++) {
+                    float cy = height * (0.10f + r * 0.14f);
+                    int cx = Math.round(width * 0.11f);
+                    childLeft[r] = cx - railSide / 2;
+                    childTop[r] = Math.round(cy) - railSide / 2;
+                    childSide[r] = railSide;
+                }
+                int gridSide = Math.min(baseSide, Math.round(height * 0.115f));
+                for (int g = 0; g < 10; g++) {
+                    int row = g / 5;
+                    int col = g % 5;
+                    float cx = width * (0.10f + col * 0.20f);
+                    float cy = height * (row == 0 ? 0.78f : 0.92f);
+                    int index = RAIL_COUNT + g;
+                    childLeft[index] = Math.round(cx) - gridSide / 2;
+                    childTop[index] = Math.round(cy) - gridSide / 2;
+                    childSide[index] = gridSide;
+                }
+                return;
+            }
+            float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+            List<HomeLayoutMath.SlotRect> rects = HomeLayoutMath.computeSlots(
+                preset, GLYPHS_COUNT, width / density, height / density);
+            for (int i = 0; i < GLYPHS_COUNT && i < rects.size(); i++) {
+                HomeLayoutMath.SlotRect rect = rects.get(i);
+                int cx = Math.round(rect.centerX() * width);
+                int cy = Math.round(rect.centerY() * height);
+                int cellW = Math.round(rect.width() * width);
+                int cellH = Math.round(rect.height() * height);
+                int side = baseSide;
+                if (preset != HomeLayoutMath.HomeLayoutPreset.FLOWER_ARCH) {
+                    side = Math.min(side, Math.max(
+                        UiFactory.dp(getContext(), 11f), Math.min(cellW, cellH)));
+                } else {
+                    side = Math.min(side, Math.max(
+                        UiFactory.dp(getContext(), 12f), Math.min(cellW, cellH) + 4));
+                }
+                childLeft[i] = cx - side / 2;
+                childTop[i] = cy - side / 2;
+                childSide[i] = side;
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            if (right - left <= 0 || bottom - top <= 0) {
+                return;
+            }
+            for (int i = 0; i < GLYPHS_COUNT; i++) {
+                if (childSide[i] <= 0) {
+                    continue;
+                }
+                MockAppIconView icon = icons[i];
+                icon.layout(
+                    childLeft[i], childTop[i],
+                    childLeft[i] + childSide[i], childTop[i] + childSide[i]);
+            }
+        }
+    }
+
+    /** Custom-drawn mock app icon: frameless glyph, optional plate, text-only. */
     private static final class MockAppIconView extends View {
 
-        private static final float PLATE_RADIUS_DP = 14f;
-        private static final float STROKE_DP = 1.2f;
-        private static final float DOT_RADIUS_DP = 3f;
-        private static final float DOT_INSET_DP = 4f;
-        private static final float GLYPH_SIZE_SP = 16f;
+        private static final float PLATE_RADIUS_FRACTION = 0.17f;
+        private static final float SQUIRCLE_RADIUS_FRACTION = 0.24f;
+        private static final float PLATE_INSET_FRACTION = 0.08f;
+        private static final float GLYPH_SIZE_FRACTION = 0.62f;
         private static final float TEXT_UNDERLINE_HEIGHT_DP = 2.5f;
         private static final float TEXT_UNDERLINE_WIDTH_DP = 16f;
         private static final int LIGHT_PLATE = 0xFFE8E8E8;
         private static final int LIGHT_STROKE = 0xFFC9C9C9;
         private static final int LIGHT_GLYPH = 0xFF111111;
         private static final int DARK_PLATE = 0xFF141414;
-        private static final int DARK_STROKE = 0xFF3A3A3A;
+        private static final int DARK_STROKE = 0xFF2E2E2E;
         private static final int DARK_GLYPH = 0xFFF0F0F0;
-        private static final int NOIR_PLATE = 0xFF060606;
-        private static final int NOIR_STROKE = 0xFF4A4A4A;
-        private static final int NOIR_GLYPH = 0xFFFFFFFF;
 
         private final String glyph;
-        private final float plateRadius;
-        private final float strokeWidth;
-        private final float dotRadius;
-        private final float dotInset;
-        private final float underlineHeight;
-        private final float underlineWidth;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
-        private IconRenderMath.IconVisualStyle style = IconRenderMath.IconVisualStyle.MONO_LIGHT;
+        private final Path clipPath = new Path();
+        private final RectF rectF = new RectF();
+        private final float strokeWidth;
+        private final float underlineHeight;
+        private final float underlineWidth;
+        private IconRenderMath.IconVisualStyle style =
+            IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
+        private IconRenderMath.IconShape shape = IconRenderMath.IconShape.FRAMELESS;
         private WallpaperMath.LiveColorSeed seed = WallpaperMath.LiveColorSeed.PURE_DARK;
+        private int tint = 0xFFFFFFFF;
+        private int glyphScalePercent = 100;
 
         MockAppIconView(Context context, String glyph) {
             super(context);
             this.glyph = glyph;
-            plateRadius = UiFactory.dp(context, PLATE_RADIUS_DP);
-            strokeWidth = UiFactory.dp(context, STROKE_DP);
-            dotRadius = UiFactory.dp(context, DOT_RADIUS_DP);
-            dotInset = UiFactory.dp(context, DOT_INSET_DP);
+            strokeWidth = UiFactory.dp(context, 1.1f);
             underlineHeight = UiFactory.dp(context, TEXT_UNDERLINE_HEIGHT_DP);
             underlineWidth = UiFactory.dp(context, TEXT_UNDERLINE_WIDTH_DP);
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(strokeWidth);
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            textPaint.setTextSize(UiFactory.sp(context, GLYPH_SIZE_SP));
-            textPaint.getFontMetrics(fontMetrics);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         void setStyle(IconRenderMath.IconVisualStyle style) {
             this.style = style != null
-                ? style : IconRenderMath.IconVisualStyle.MONO_LIGHT;
+                ? style : IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
+            invalidate();
+        }
+
+        void setShape(IconRenderMath.IconShape shape) {
+            this.shape = shape != null ? shape : IconRenderMath.IconShape.FRAMELESS;
             invalidate();
         }
 
         void setSeed(WallpaperMath.LiveColorSeed seed) {
-            this.seed = seed != null
-                ? seed : WallpaperMath.LiveColorSeed.PURE_DARK;
+            this.seed = seed != null ? seed : WallpaperMath.LiveColorSeed.PURE_DARK;
+            invalidate();
+        }
+
+        void setTint(int color) {
+            tint = color;
+            invalidate();
+        }
+
+        void setGlyphScalePercent(int percent) {
+            glyphScalePercent = Math.max(50, Math.min(150, percent));
             invalidate();
         }
 
@@ -414,56 +592,100 @@ public final class PreviewCard extends LinearLayout {
             super.onDraw(canvas);
             float w = getWidth();
             float h = getHeight();
-            if (w <= 0f || h <= 0f || glyph == null) {
+            if (w <= 0f || h <= 0f) {
                 return;
             }
+            float scale = glyphScalePercent / 100f;
+            textPaint.setTextSize(Math.min(w, h) * GLYPH_SIZE_FRACTION * scale);
             if (style == IconRenderMath.IconVisualStyle.TEXT_ONLY) {
-                textPaint.setColor(UiFactory.COLOR_TEXT);
-                float baseline = h * 0.46f - (fontMetrics.ascent + fontMetrics.descent) / 2f;
-                canvas.drawText(glyph, w / 2f, baseline, textPaint);
-                int underline = seed.darkBackground ? seed.tertiaryArgb : seed.primaryArgb;
-                accentPaint.setColor(underline);
-                float left = (w - underlineWidth) / 2f;
-                float top = h * 0.76f;
-                canvas.drawRoundRect(
-                    left, top, left + underlineWidth, top + underlineHeight,
-                    underlineHeight / 2f, underlineHeight / 2f, accentPaint);
+                textPaint.setColor(tint);
+                drawGlyph(canvas, w, h);
+                accentPaint.setColor(seed.darkBackground ? seed.tertiaryArgb : seed.primaryArgb);
+                drawTextUnderline(canvas, w, h);
                 return;
             }
-            int plateColor;
-            int plateStroke;
-            int glyphColor;
-            switch (style) {
-                case MONO_DARK:
-                    plateColor = DARK_PLATE;
-                    plateStroke = DARK_STROKE;
-                    glyphColor = DARK_GLYPH;
+            if (style == IconRenderMath.IconVisualStyle.LEGACY_BOXED) {
+                boolean darkSeed = seed.darkBackground;
+                int plateColor = darkSeed ? DARK_PLATE : LIGHT_PLATE;
+                int plateStroke = darkSeed ? DARK_STROKE : LIGHT_STROKE;
+                int glyphColor = darkSeed ? DARK_GLYPH : LIGHT_GLYPH;
+                float inset = Math.min(w, h) * PLATE_INSET_FRACTION;
+                applyShapePath(w, h, inset);
+                canvas.save();
+                canvas.clipPath(clipPath);
+                fillPaint.setColor(plateColor);
+                canvas.drawPath(clipPath, fillPaint);
+                strokePaint.setColor(plateStroke);
+                canvas.drawPath(clipPath, strokePaint);
+                canvas.restore();
+                textPaint.setColor(glyphColor);
+                drawGlyph(canvas, w, h);
+                return;
+            }
+            // Frameless transparent glyph (FRAMELESS_AUTO / EXTERNAL_PACK / NOIR_GLYPH).
+            applyShapePath(w, h, 0f);
+            canvas.save();
+            if (shape != IconRenderMath.IconShape.FRAMELESS) {
+                canvas.clipPath(clipPath);
+            }
+            textPaint.setColor(tint);
+            drawGlyph(canvas, w, h);
+            if (style == IconRenderMath.IconVisualStyle.NOIR_GLYPH) {
+                strokePaint.setColor(tint);
+                float radius = Math.min(w, h) * 0.42f;
+                canvas.drawCircle(w / 2f, h / 2f, radius, strokePaint);
+            } else if (style == IconRenderMath.IconVisualStyle.EXTERNAL_PACK) {
+                accentPaint.setColor(tint);
+                canvas.drawCircle(w / 2f, h * 0.86f, Math.max(1.2f, Math.min(w, h) * 0.04f),
+                    accentPaint);
+            }
+            canvas.restore();
+        }
+
+        private void applyShapePath(float w, float h, float inset) {
+            clipPath.reset();
+            float left = inset;
+            float top = inset;
+            float right = w - inset;
+            float bottom = h - inset;
+            if (right <= left || bottom <= top) {
+                return;
+            }
+            rectF.set(left, top, right, bottom);
+            switch (shape) {
+                case CIRCLE:
+                    clipPath.addOval(rectF, Path.Direction.CW);
                     break;
-                case MONO_NOIR:
-                    plateColor = NOIR_PLATE;
-                    plateStroke = NOIR_STROKE;
-                    glyphColor = NOIR_GLYPH;
+                case SQUIRCLE:
+                    addRoundRect(SQUIRCLE_RADIUS_FRACTION);
                     break;
-                case MONO_LIGHT:
-                case TEXT_ONLY:
+                case ROUNDED:
+                    addRoundRect(PLATE_RADIUS_FRACTION);
+                    break;
+                case FRAMELESS:
                 default:
-                    plateColor = LIGHT_PLATE;
-                    plateStroke = LIGHT_STROKE;
-                    glyphColor = LIGHT_GLYPH;
+                    clipPath.addRect(left, top, right, bottom, Path.Direction.CW);
                     break;
             }
-            fillPaint.setColor(plateColor);
-            canvas.drawRoundRect(0f, 0f, w, h, plateRadius, plateRadius, fillPaint);
-            strokePaint.setColor(plateStroke);
-            float inset = strokeWidth / 2f;
-            canvas.drawRoundRect(
-                inset, inset, w - inset, h - inset, plateRadius, plateRadius, strokePaint);
-            textPaint.setColor(glyphColor);
+        }
+
+        private void addRoundRect(float radiusFraction) {
+            float radius = Math.min(rectF.width(), rectF.height()) * radiusFraction;
+            clipPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+        }
+
+        private void drawGlyph(Canvas canvas, float w, float h) {
+            textPaint.getFontMetrics(fontMetrics);
             float baseline = h / 2f - (fontMetrics.ascent + fontMetrics.descent) / 2f;
             canvas.drawText(glyph, w / 2f, baseline, textPaint);
-            int accent = seed.darkBackground ? seed.tertiaryArgb : seed.secondaryArgb;
-            accentPaint.setColor(accent);
-            canvas.drawCircle(w - dotInset - dotRadius, dotInset + dotRadius, dotRadius, accentPaint);
+        }
+
+        private void drawTextUnderline(Canvas canvas, float w, float h) {
+            float left = (w - underlineWidth) / 2f;
+            float top = h * 0.78f;
+            canvas.drawRoundRect(
+                left, top, left + underlineWidth, top + underlineHeight,
+                underlineHeight / 2f, underlineHeight / 2f, accentPaint);
         }
     }
 

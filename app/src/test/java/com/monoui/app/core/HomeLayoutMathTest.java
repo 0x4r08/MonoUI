@@ -62,6 +62,43 @@ public class HomeLayoutMathTest {
         return set.size();
     }
 
+    private static float[] expandedTouchBoxDp(HomeLayoutMath.SlotRect rect, float widthDp,
+            float heightDp) {
+        float left = rect.left * widthDp;
+        float top = rect.top * heightDp;
+        float right = rect.right * widthDp;
+        float bottom = rect.bottom * heightDp;
+        float targetW = Math.max(right - left, 48f);
+        float targetH = Math.max(bottom - top, 48f);
+        float centerX = (left + right) * 0.5f;
+        float centerY = (top + bottom) * 0.5f;
+        left = centerX - targetW * 0.5f;
+        right = centerX + targetW * 0.5f;
+        top = centerY - targetH * 0.5f;
+        bottom = centerY + targetH * 0.5f;
+        if (left < 0f) {
+            right -= left;
+            left = 0f;
+        }
+        if (right > widthDp) {
+            left -= (right - widthDp);
+            right = widthDp;
+        }
+        if (top < 0f) {
+            bottom -= top;
+            top = 0f;
+        }
+        if (bottom > heightDp) {
+            top -= (bottom - heightDp);
+            bottom = heightDp;
+        }
+        left = Math.max(0f, left);
+        top = Math.max(0f, top);
+        right = Math.min(widthDp, right);
+        bottom = Math.min(heightDp, bottom);
+        return new float[] {left, top, right, bottom};
+    }
+
     private static void assertSlotsEqual(List<HomeLayoutMath.SlotRect> expected,
             List<HomeLayoutMath.SlotRect> actual) {
         assertEquals(expected.size(), actual.size());
@@ -162,7 +199,7 @@ public class HomeLayoutMathTest {
             HomeLayoutMath.SlotRect rail = slots.get(i);
             assertTrue("rail left " + i, rail.left >= 0.03f && rail.left <= 0.06f);
             assertTrue("rail right " + i, rail.right <= 0.20f);
-            assertTrue("rail top " + i, rail.top >= 0.22f && rail.top <= 0.60f);
+            assertTrue("rail top " + i, rail.top >= 0.17f && rail.top <= 0.60f);
             assertTrue("rail bottom " + i, rail.bottom <= 0.66f);
             assertTrue("rail top increases " + i, rail.top > previousTop);
             previousTop = rail.top;
@@ -190,6 +227,50 @@ public class HomeLayoutMathTest {
             HomeLayoutMath.computeSlots(HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL, 8, 360f, 800f);
         assertEquals(8, eight.size());
         assertTrue(eight.get(7).top >= 0.70f);
+    }
+
+    @Test
+    public void leftRailTouchBoxesStayNonOverlappingAfterMinTouchExpansion() {
+        float[][] dims = {
+            {360f, 709.5f}, {360f, 710f}, {360f, 800f}, {411f, 914f}, {1280f, 800f}
+        };
+        for (float[] dim : dims) {
+            String context = dim[0] + "x" + dim[1];
+            List<HomeLayoutMath.SlotRect> slots = HomeLayoutMath.computeSlots(
+                HomeLayoutMath.HomeLayoutPreset.LEFT_RAIL, 17, dim[0], dim[1]);
+            assertEquals(17, slots.size());
+            float[][] boxes = new float[slots.size()][];
+            for (int i = 0; i < slots.size(); i++) {
+                if (i < 7) {
+                    float rawWidth = (slots.get(i).right - slots.get(i).left) * dim[0];
+                    float rawHeight = (slots.get(i).bottom - slots.get(i).top) * dim[1];
+                    assertTrue(context + " raw rail width " + i + "=" + rawWidth,
+                        rawWidth >= 48f - 0.01f);
+                    assertTrue(context + " raw rail height " + i + "=" + rawHeight,
+                        rawHeight >= 48f - 0.01f);
+                }
+                boxes[i] = expandedTouchBoxDp(slots.get(i), dim[0], dim[1]);
+                float width = boxes[i][2] - boxes[i][0];
+                float height = boxes[i][3] - boxes[i][1];
+                assertTrue(context + " touch width " + i + "=" + width, width >= 48f - 0.001f);
+                assertTrue(context + " touch height " + i + "=" + height, height >= 48f - 0.001f);
+                assertTrue(context + " inside x " + i, boxes[i][0] >= -0.001f
+                    && boxes[i][2] <= dim[0] + 0.001f);
+                assertTrue(context + " inside y " + i, boxes[i][1] >= -0.001f
+                    && boxes[i][3] <= dim[1] + 0.001f);
+            }
+            for (int i = 0; i < boxes.length; i++) {
+                for (int j = i + 1; j < boxes.length; j++) {
+                    float[] a = boxes[i];
+                    float[] b = boxes[j];
+                    boolean separated = a[2] <= b[0] || b[2] <= a[0]
+                        || a[3] <= b[1] || b[3] <= a[1];
+                    assertTrue(context + " expanded touch boxes " + i + " and " + j
+                        + " overlap: " + java.util.Arrays.toString(a) + " vs "
+                        + java.util.Arrays.toString(b), separated);
+                }
+            }
+        }
     }
 
     @Test

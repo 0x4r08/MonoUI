@@ -58,7 +58,7 @@ public final class WallpaperSectionView extends LinearLayout {
     private static final float CHIP_TEXT_SP = 12f;
 
     private static final String[] FILTER_LABELS = {
-        "True Grayscale", "Noir", "OLED Dimmed", "Soft Matte"
+        "True Grayscale", "Noir", "OLED Dimmed", "Matte"
     };
     private static final WallpaperMath.BwFilterPreset[] FILTER_VALUES = {
         WallpaperMath.BwFilterPreset.TRUE_GRAYSCALE,
@@ -67,7 +67,7 @@ public final class WallpaperSectionView extends LinearLayout {
         WallpaperMath.BwFilterPreset.SOFT_MATTE
     };
     private static final String[] PROCEDURAL_LABELS = {
-        "Pure AMOLED", "Minimal Grid", "Mono Noise", "Vignette Slate"
+        "Pure AMOLED", "Minimal Grid", "Noise", "Vignette Slate"
     };
     private static final WallpaperMath.ProceduralStyle[] PROCEDURAL_VALUES = {
         WallpaperMath.ProceduralStyle.PURE_AMOLED,
@@ -85,7 +85,7 @@ public final class WallpaperSectionView extends LinearLayout {
         WallpaperMath.LiveColorSeed.PURE_DARK,
         WallpaperMath.LiveColorSeed.SOFT_SLATE,
         WallpaperMath.LiveColorSeed.WARM_ASH,
-        WallpaperMath.LiveColorSeed.MONO_LIGHT
+        WallpaperMath.LiveColorSeed.fromName("mono_light")
     };
 
     private final Listener listener;

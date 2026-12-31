@@ -27,16 +27,7 @@ public final class IconRenderMath {
         EXTERNAL_PACK("Icon Pack"),
         NOIR_GLYPH("Noir Glyph"),
         LEGACY_BOXED("Soft Plate"),
-        TEXT_ONLY("Text Only"),
-        /** @deprecated v1.3 storage alias kept for source compatibility; maps to FRAMELESS_AUTO. */
-        @Deprecated
-        MONO_LIGHT("Light Mono"),
-        /** @deprecated v1.3 storage alias kept for source compatibility; maps to FRAMELESS_AUTO. */
-        @Deprecated
-        MONO_DARK("Dark Plate"),
-        /** @deprecated v1.3 storage alias kept for source compatibility; maps to NOIR_GLYPH. */
-        @Deprecated
-        MONO_NOIR("Noir Contrast");
+        TEXT_ONLY("Text Only");
 
         public final String label;
 
@@ -46,8 +37,7 @@ public final class IconRenderMath {
 
         /**
          * Null-safe, case-insensitive lookup with FRAMELESS_AUTO as the safe default.
-         * Legacy v1.3 names MONO_LIGHT/MONO_DARK migrate to FRAMELESS_AUTO and MONO_NOIR
-         * migrates to NOIR_GLYPH.
+         * Legacy v1.3 style names migrate to FRAMELESS_AUTO or NOIR_GLYPH.
          */
         public static IconVisualStyle fromString(String name) {
             if (name == null) {
@@ -64,8 +54,7 @@ public final class IconRenderMath {
             if (normalized.equalsIgnoreCase("MONO_NOIR")) {
                 return NOIR_GLYPH;
             }
-            for (IconVisualStyle style : new IconVisualStyle[] {
-                    FRAMELESS_AUTO, EXTERNAL_PACK, NOIR_GLYPH, LEGACY_BOXED, TEXT_ONLY}) {
+            for (IconVisualStyle style : values()) {
                 if (style.name().equalsIgnoreCase(normalized)) {
                     return style;
                 }

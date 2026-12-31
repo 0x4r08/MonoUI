@@ -3,29 +3,19 @@ package com.monoui.app.ui;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.os.Build;
-import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
 import com.monoui.app.core.ApiCapabilities;
-import com.monoui.app.core.IconRenderMath;
 import com.monoui.app.core.OemProfile;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
- * Studio hub controls for the B&W Home launcher, native full-screen grayscale
- * guidance, and OEM icon style settings. All interactions are delivered through
- * the Listener implemented by MainActivity; programmatic state setters never
- * fire callbacks and guard listener recursion with isSyncingUi.
+ * Studio controls for the B&W Home launcher, native full-screen grayscale
+ * guidance, and OEM icon style guidance. Icon style, shape, pack, size, blur,
+ * scrim, layout, and gestures live in their dedicated Studio sections.
  */
 public final class LauncherAndToolsSectionView extends LinearLayout {
 
@@ -33,10 +23,6 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         void onDefaultHomeRequested();
 
         void onOpenBwHomeRequested();
-
-        void onIconStyleChanged(IconRenderMath.IconVisualStyle style);
-
-        void onHomeScrimChanged(int percent);
 
         void onAutoLaunchChanged(boolean enabled);
 
@@ -47,37 +33,22 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
 
     private static final float CARD_GAP_DP = 12f;
     private static final float TITLE_GAP_DP = 4f;
-    private static final float LABEL_TOP_DP = 14f;
     private static final float CHIP_TOP_DP = 8f;
-    private static final float CHIP_GAP_DP = 8f;
     private static final float CONTROL_TOP_DP = 12f;
     private static final float NOTE_TOP_DP = 10f;
     private static final float ROW_MIN_HEIGHT_DP = 48f;
     private static final float SWITCH_ROW_TOP_DP = 8f;
-    private static final float CHIP_TEXT_SP = 12f;
-    private static final int MIN_SCRIM_PERCENT = 0;
-    private static final int MAX_SCRIM_PERCENT = 85;
-    private static final int DEFAULT_SCRIM_PERCENT = 45;
-
-    private static final IconRenderMath.IconVisualStyle[] ICON_STYLE_VALUES =
-        IconRenderMath.IconVisualStyle.values();
 
     private final Listener listener;
-    private final List<TextView> styleChips = new ArrayList<>();
-
     private final TextView homeStatus;
     private final Button homeButton;
-    private final TextView dimLabel;
-    private final SeekBar dimSeekBar;
     private final Switch autoLaunchSwitch;
     private final TextView grayscaleGuidance;
     private final TextView iconStyleGuidance;
+    private final TextView iconStyleSubtitle;
 
     private boolean isSyncingUi;
     private boolean defaultHome;
-    private IconRenderMath.IconVisualStyle selectedIconStyle =
-        IconRenderMath.IconVisualStyle.MONO_LIGHT;
-    private int homeScrimPercent = DEFAULT_SCRIM_PERCENT;
     private boolean autoLaunchEnabled;
     private OemProfile.OemFamily oemFamily = OemProfile.OemFamily.GENERIC;
 
@@ -103,8 +74,8 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
 
         TextView homeSubtitle = UiFactory.text(
             context,
-            "Uniform grayscale icons for every app, favorites dock, and a searchable "
-                + "alphabetical drawer.",
+            "3-tier frameless transparent icons, snap pages, auto-categorized app page, "
+                + "folders, widgets, and offline search + calculator.",
             UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
         homeSubtitle.setLineSpacing(0f, 1.2f);
         LayoutParams homeSubtitleParams = new LayoutParams(
@@ -139,46 +110,6 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         });
         homeCard.addView(homeButton);
 
-        homeCard.addView(makeCaption(context, "ICON STYLE", LABEL_TOP_DP));
-        addStyleChipRow(context, homeCard);
-
-        homeCard.addView(makeCaption(context, "HOME WALLPAPER DIM", LABEL_TOP_DP));
-        dimLabel = UiFactory.text(
-            context, buildDimLabel(homeScrimPercent),
-            UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
-        homeCard.addView(dimLabel);
-
-        dimSeekBar = new SeekBar(context);
-        dimSeekBar.setMax(MAX_SCRIM_PERCENT);
-        dimSeekBar.setProgress(clampScrim(homeScrimPercent));
-        UiFactory.tintSeekBar(dimSeekBar, UiFactory.COLOR_TEXT);
-        LayoutParams seekParams = new LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        seekParams.topMargin = UiFactory.dp(context, CHIP_TOP_DP);
-        dimSeekBar.setLayoutParams(seekParams);
-        dimSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (isSyncingUi) {
-                    return;
-                }
-                homeScrimPercent = clampScrim(progress);
-                dimLabel.setText(buildDimLabel(homeScrimPercent));
-                if (fromUser && listener != null) {
-                    listener.onHomeScrimChanged(homeScrimPercent);
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-        homeCard.addView(dimSeekBar);
-
         LinearLayout autoRow = new LinearLayout(context);
         autoRow.setOrientation(HORIZONTAL);
         autoRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -198,7 +129,7 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         autoTextColumn.addView(autoTitle);
 
         TextView autoHint = UiFactory.text(
-            context, "Opens the only matching app as you type in the drawer.",
+            context, "Opens the only matching app as you type in Search/Calculator.",
             UiFactory.COLOR_TEXT_SECONDARY, 11f, false);
         autoHint.setLineSpacing(0f, 1.2f);
         autoTextColumn.addView(autoHint);
@@ -221,10 +152,9 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
 
         TextView shortcutNote = UiFactory.infoPill(
             context,
-            "Optional Pinned B&W Shortcuts: long-press any app in the B&W App Drawer to pin a "
-                + "grayscale shortcut. OEM launchers stamp a tiny badge on pinned shortcuts "
-                + "because the shortcut was requested by a third-party app rather than created "
-                + "natively by the launcher.");
+            "Optional Pinned B&W Shortcuts: long-press any app on the App Page to pin a "
+                + "frameless B&W shortcut. OEM launchers stamp a tiny badge because the "
+                + "shortcut was requested by a third-party app.");
         LayoutParams shortcutParams = new LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         shortcutParams.topMargin = UiFactory.dp(context, NOTE_TOP_DP);
@@ -271,8 +201,8 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
 
         TextView noAccessibilityNote = UiFactory.text(
             context,
-            "MonoUI uses zero AccessibilityService - this is Android's built-in hardware "
-                + "grayscale path.",
+            "MonoUI uses zero AccessibilityService and no privileged permissions - this is "
+                + "Android's built-in hardware grayscale path.",
             UiFactory.COLOR_TEXT_SECONDARY, 11f, false);
         noAccessibilityNote.setLineSpacing(0f, 1.2f);
         LayoutParams noAccessibilityParams = new LayoutParams(
@@ -282,15 +212,13 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         grayscaleCard.addView(noAccessibilityNote);
         addCard(grayscaleCard, CARD_GAP_DP);
 
-        // Card 3: OEM icon style.
+        // Card 3: OEM icon style guidance.
         LinearLayout iconStyleCard = UiFactory.card(context);
         iconStyleCard.addView(UiFactory.text(
-            context, "OEM Icon Style", UiFactory.COLOR_TEXT, 15f, true));
+            context, "Icon Style Guidance", UiFactory.COLOR_TEXT, 15f, true));
 
-        TextView iconStyleSubtitle = UiFactory.text(
-            context,
-            "Match launcher themed icons to your monochrome wallpaper and palette.",
-            UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
+        iconStyleSubtitle = UiFactory.text(
+            context, buildIconStyleSubtitle(), UiFactory.COLOR_TEXT_SECONDARY, 12f, false);
         iconStyleSubtitle.setLineSpacing(0f, 1.2f);
         LayoutParams iconStyleSubtitleParams = new LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -319,31 +247,12 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         iconStyleCard.addView(wallpaperStyleButton);
         addCard(iconStyleCard, CARD_GAP_DP);
 
-        updateStyleChipSelection();
         updateHomeUi();
     }
 
     public void setDefaultHome(boolean isDefault) {
         defaultHome = isDefault;
         updateHomeUi();
-    }
-
-    public void setIconStyle(IconRenderMath.IconVisualStyle style) {
-        selectedIconStyle = style != null
-            ? style : IconRenderMath.IconVisualStyle.MONO_LIGHT;
-        updateStyleChipSelection();
-    }
-
-    public void setHomeScrimPercent(int percent) {
-        homeScrimPercent = clampScrim(percent);
-        if (dimSeekBar != null) {
-            isSyncingUi = true;
-            dimSeekBar.setProgress(homeScrimPercent);
-            isSyncingUi = false;
-        }
-        if (dimLabel != null) {
-            dimLabel.setText(buildDimLabel(homeScrimPercent));
-        }
     }
 
     public void setAutoLaunchEnabled(boolean enabled) {
@@ -364,6 +273,9 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         if (iconStyleGuidance != null) {
             iconStyleGuidance.setText(buildIconStyleGuidance());
         }
+        if (iconStyleSubtitle != null) {
+            iconStyleSubtitle.setText(buildIconStyleSubtitle());
+        }
     }
 
     private void addCard(LinearLayout card, float topMarginDp) {
@@ -374,66 +286,6 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         }
         card.setLayoutParams(params);
         addView(card);
-    }
-
-    private static TextView makeCaption(Context context, String label, float topMarginDp) {
-        TextView caption = UiFactory.text(
-            context, label, UiFactory.COLOR_TEXT_SECONDARY, 12f, true);
-        caption.setLetterSpacing(0.06f);
-        caption.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        LayoutParams params = new LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        params.topMargin = UiFactory.dp(context, topMarginDp);
-        caption.setLayoutParams(params);
-        return caption;
-    }
-
-    private void addStyleChipRow(Context context, LinearLayout parent) {
-        HorizontalScrollView scroll = new HorizontalScrollView(context);
-        scroll.setHorizontalScrollBarEnabled(false);
-        LayoutParams scrollParams = new LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        scrollParams.topMargin = UiFactory.dp(context, CHIP_TOP_DP);
-        scroll.setLayoutParams(scrollParams);
-
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(HORIZONTAL);
-        row.setBaselineAligned(false);
-        scroll.addView(row, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-
-        for (int i = 0; i < ICON_STYLE_VALUES.length; i++) {
-            final IconRenderMath.IconVisualStyle style = ICON_STYLE_VALUES[i];
-            TextView chip = UiFactory.chip(context, style.label);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_PX,
-                UiFactory.sp(context, CHIP_TEXT_SP));
-            LayoutParams chipParams = new LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-            if (i < ICON_STYLE_VALUES.length - 1) {
-                chipParams.setMarginEnd(UiFactory.dp(context, CHIP_GAP_DP));
-            }
-            chip.setLayoutParams(chipParams);
-            chip.setOnClickListener(view -> {
-                if (selectedIconStyle == style) {
-                    return;
-                }
-                selectedIconStyle = style;
-                updateStyleChipSelection();
-                if (listener != null) {
-                    listener.onIconStyleChanged(style);
-                }
-            });
-            styleChips.add(chip);
-            row.addView(chip);
-        }
-        parent.addView(scroll);
-    }
-
-    private void updateStyleChipSelection() {
-        for (int i = 0; i < styleChips.size(); i++) {
-            UiFactory.styleChip(
-                styleChips.get(i), ICON_STYLE_VALUES[i] == selectedIconStyle);
-        }
     }
 
     private void updateHomeUi() {
@@ -456,25 +308,26 @@ public final class LauncherAndToolsSectionView extends LinearLayout {
         return defaultHome ? "Open B&W Home" : "Set as Default Home";
     }
 
-    private static String buildDimLabel(int percent) {
-        return "Wallpaper dim: " + percent + "%";
+    private static String buildIconStyleSubtitle() {
+        return "MonoUI uses its 3-tier Frameless B&W icons; Android 13+ apps with "
+            + "monochrome layers match natively; open Wallpaper & style for system "
+            + "themed-icon opt-in.";
     }
 
     private static String buildIconStyleGuidance() {
         int sdkInt = Build.VERSION.SDK_INT;
         if (ApiCapabilities.supportsAutoForcedThemedIcons(sdkInt)) {
             return "Android 16 QPR2+/17 (API 36+) can auto-theme third-party icons once themed "
-                + "icons are enabled. Open Wallpaper & style to review the launcher's setting.";
+                + "icons are enabled. MonoUI's own 3-tier renderer stays in control on Home; "
+                + "choose Icon Pack or the opt-in Soft Plate in Icon Packs for dense artwork.";
         }
         if (ApiCapabilities.supportsThemedIcons(sdkInt)) {
-            return "Android 13-15 (API 33-35): themed icons are opt-in through your launcher's "
-                + "Wallpaper & style screen (Android 16 QPR2+/17 adds auto-theming).";
+            return "Android 13-15 (API 33-35): system themed icons are opt-in through "
+                + "Wallpaper & style; MonoUI's Tier 2 extracts native monochrome layers and "
+                + "Tier 3 knocks out legacy plates.";
         }
-        return "Android 12-12L (API 31-32): no system themed-icon toggle; use Light Mono, Dark "
-            + "Plate, Noir Contrast, or Text Only in MonoUI's B&W Home.";
-    }
-
-    private static int clampScrim(int percent) {
-        return Math.max(MIN_SCRIM_PERCENT, Math.min(MAX_SCRIM_PERCENT, percent));
+        return "Android 12-12L (API 31-32): no system themed-icon toggle; MonoUI runs Tier 3 "
+            + "foreground/legacy plate knockout plus optional Icon Pack, Noir Glyph, Soft "
+            + "Plate, and Text Only styles.";
     }
 }

@@ -162,18 +162,38 @@ public class PinCryptoTest {
         assertEquals(0L, PinCrypto.lockoutDurationMs(Integer.MIN_VALUE));
         assertEquals(0L, PinCrypto.lockoutDurationMs(-1));
         assertEquals(0L, PinCrypto.lockoutDurationMs(0));
-        for (int failures = 1; failures <= 5; failures++) {
+        for (int failures = 1; failures <= 4; failures++) {
             assertEquals("failures=" + failures, 0L,
                 PinCrypto.lockoutDurationMs(failures));
         }
-        assertEquals(30000L, PinCrypto.lockoutDurationMs(6));
-        assertEquals(60000L, PinCrypto.lockoutDurationMs(7));
-        assertEquals(120000L, PinCrypto.lockoutDurationMs(8));
-        assertEquals(240000L, PinCrypto.lockoutDurationMs(9));
+        assertEquals(30000L, PinCrypto.lockoutDurationMs(5));
+        assertEquals(60000L, PinCrypto.lockoutDurationMs(6));
+        assertEquals(120000L, PinCrypto.lockoutDurationMs(7));
+        assertEquals(240000L, PinCrypto.lockoutDurationMs(8));
+        assertEquals(300000L, PinCrypto.lockoutDurationMs(9));
         assertEquals(300000L, PinCrypto.lockoutDurationMs(10));
-        assertEquals(300000L, PinCrypto.lockoutDurationMs(11));
         assertEquals(300000L, PinCrypto.lockoutDurationMs(100));
         assertEquals(300000L, PinCrypto.lockoutDurationMs(Integer.MAX_VALUE));
+    }
+
+    @Test
+    public void fifthFailureStartsThirtySecondLockout() {
+        assertEquals(30000L, PinCrypto.lockoutDurationMs(5));
+        PinCrypto.LockoutState state = new PinCrypto.LockoutState();
+        long now = 10000L;
+        for (int i = 1; i <= 4; i++) {
+            state.recordFailure(now);
+            assertEquals(i, state.failures);
+            assertFalse("no lockout before 5th failure at " + i, state.isLockedOut(now));
+            assertEquals(0L, state.remainingLockoutMs(now));
+        }
+        state.recordFailure(now);
+        assertEquals(5, state.failures);
+        assertTrue("5th failure must lock out immediately", state.isLockedOut(now));
+        assertEquals(now + 30000L, state.lockoutUntilMs);
+        assertEquals(30000L, state.remainingLockoutMs(now));
+        assertTrue(state.isLockedOut(now + 29999L));
+        assertFalse(state.isLockedOut(now + 30000L));
     }
 
     @Test
@@ -185,7 +205,7 @@ public class PinCryptoTest {
         assertEquals(0L, state.remainingLockoutMs(1000L));
 
         long now = 1000L;
-        for (int i = 1; i <= 5; i++) {
+        for (int i = 1; i <= 4; i++) {
             state.recordFailure(now);
             assertEquals(i, state.failures);
             assertFalse("no lockout at failure " + i, state.isLockedOut(now));
@@ -193,41 +213,41 @@ public class PinCryptoTest {
             now += 1000L;
         }
 
-        long sixthAt = 5000L;
-        state.recordFailure(sixthAt);
-        assertEquals(6, state.failures);
-        assertEquals(sixthAt + 30000L, state.lockoutUntilMs);
-        assertTrue(state.isLockedOut(sixthAt));
-        assertEquals(30000L, state.remainingLockoutMs(sixthAt));
-        assertTrue(state.isLockedOut(sixthAt + 29999L));
-        assertEquals(1L, state.remainingLockoutMs(sixthAt + 29999L));
-        assertFalse(state.isLockedOut(sixthAt + 30000L));
-        assertEquals(0L, state.remainingLockoutMs(sixthAt + 30000L));
+        long fifthAt = 5000L;
+        state.recordFailure(fifthAt);
+        assertEquals(5, state.failures);
+        assertEquals(fifthAt + 30000L, state.lockoutUntilMs);
+        assertTrue(state.isLockedOut(fifthAt));
+        assertEquals(30000L, state.remainingLockoutMs(fifthAt));
+        assertTrue(state.isLockedOut(fifthAt + 29999L));
+        assertEquals(1L, state.remainingLockoutMs(fifthAt + 29999L));
+        assertFalse(state.isLockedOut(fifthAt + 30000L));
+        assertEquals(0L, state.remainingLockoutMs(fifthAt + 30000L));
 
         long t = 40000L;
         state.recordFailure(t);
-        assertEquals(7, state.failures);
+        assertEquals(6, state.failures);
         assertEquals(t + 60000L, state.lockoutUntilMs);
         assertEquals(60000L, state.remainingLockoutMs(t));
 
         t = 100000L;
         state.recordFailure(t);
-        assertEquals(8, state.failures);
+        assertEquals(7, state.failures);
         assertEquals(t + 120000L, state.lockoutUntilMs);
 
         t = 220000L;
         state.recordFailure(t);
-        assertEquals(9, state.failures);
+        assertEquals(8, state.failures);
         assertEquals(t + 240000L, state.lockoutUntilMs);
 
         t = 460000L;
         state.recordFailure(t);
-        assertEquals(10, state.failures);
+        assertEquals(9, state.failures);
         assertEquals(t + 300000L, state.lockoutUntilMs);
 
         t = 760000L;
         state.recordFailure(t);
-        assertEquals(11, state.failures);
+        assertEquals(10, state.failures);
         assertEquals(t + 300000L, state.lockoutUntilMs);
 
         state.recordSuccess();
@@ -244,10 +264,10 @@ public class PinCryptoTest {
     public void lockoutStateSaturatesClockOverflowForHostileTimestamps() {
         PinCrypto.LockoutState state = new PinCrypto.LockoutState();
         long nearMax = Long.MAX_VALUE - 1000L;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 5; i++) {
             state.recordFailure(nearMax);
         }
-        assertEquals(6, state.failures);
+        assertEquals(5, state.failures);
         assertEquals(Long.MAX_VALUE, state.lockoutUntilMs);
         assertTrue(state.isLockedOut(Long.MAX_VALUE - 1L));
         assertEquals(1L, state.remainingLockoutMs(Long.MAX_VALUE - 1L));
