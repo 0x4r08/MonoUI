@@ -1,6 +1,6 @@
 # Play Store Zero-Privilege Policy Checklist
 
-Use with `SKILL.md` and `scripts/audit_play_safety.sh` for MonoUI v1.3.0. The
+Use with `SKILL.md` and `scripts/audit_play_safety.sh` for MonoUI v2.0.0. The
 audit is fail-closed: missing files, zero Java source files, unreadable XML,
 missing `aapt2`, or empty permission output are violations, not skips.
 
@@ -15,10 +15,11 @@ entry is a failure. In particular reject all of these families:
 | Network | `android.permission.INTERNET`, `ACCESS_NETWORK_STATE` |
 | Privileged settings / Shizuku | `android.permission.WRITE_SECURE_SETTINGS`, `moe.shizuku.manager.permission.API_V23` |
 | Package visibility bypass | `android.permission.QUERY_ALL_PACKAGES` |
-| Accessibility / overlay abuse | `android.permission.BIND_ACCESSIBILITY_SERVICE` |
+| Accessibility / notification access | `android.permission.BIND_ACCESSIBILITY_SERVICE`, `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` |
+| Exact alarms / location | `android.permission.SCHEDULE_EXACT_ALARM`, `android.permission.ACCESS_COARSE_LOCATION`, `android.permission.ACCESS_FINE_LOCATION` |
 | Storage / media | `android.permission.READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` |
 | Package deletion | `android.permission.REQUEST_DELETE_PACKAGES` |
-| Boot / background | `android.permission.RECEIVE_BOOT_COMPLETED`, any `FOREGROUND_SERVICE` family |
+| Boot / background | `android.permission.RECEIVE_BOOT_COMPLETED`, any `FOREGROUND_SERVICE` family (`FOREGROUND_SERVICE_CAMERA`, `FOREGROUND_SERVICE_DATA_SYNC`, and so on) |
 
 Manifest parsing rules:
 
@@ -40,7 +41,27 @@ Manifest parsing rules:
   `pm grant` (whitespace/newline tolerant), `content update` (tolerant),
   `Runtime.getRuntime().exec(` with optional whitespace/newlines,
   `Runtime.exec(`, `ProcessBuilder` and any shell execution, `sh -c`,
-  and `/system/bin/sh`.
+  `/system/bin/sh`, `CONTEXT_INCLUDE_CODE`,
+  `BIND_NOTIFICATION_LISTENER_SERVICE`, `SCHEDULE_EXACT_ALARM`,
+  `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, and any
+  `FOREGROUND_SERVICE` token (optional underscore/space/hyphen variants).
+- `CONTEXT_INCLUDE_CODE` is never passed to `createPackageContext`; external
+  icon packs open with flag `0` only. No dynamic code loading is permitted.
+- Unhardened XML parsing detector: any `.java` file containing
+  `SAXParserFactory.newInstance()` (with optional whitespace around the dot and
+  call) must also contain both `disallow-doctype-decl` and
+  `FEATURE_SECURE_PROCESSING` in the same file; otherwise the audit records an
+  `unhardened XML parsing` violation with `file:line`. Any `.java` file with
+  `DocumentBuilderFactory.newInstance()` enforces the same pair. Hardened
+  `AppFilterParser` uses both features, external entities disabled, a 2 MB
+  input cap, a 30000-item cap, and validated drawable names (at most 128 chars,
+  no path traversal).
+- PIN crypto contract for Hidden Apps: strictly 4..8 ASCII digits, 16-byte
+  `SecureRandom` salt, 10000-round SHA-256 stored as
+  `iterations:saltHex:hashHex`, constant-time `MessageDigest.isEqual`
+  verification, exponential backoff after 5 failures (30s, 60s, 120s, capped at
+  300s), and reset on success. No plaintext PIN digits in preferences, JSON,
+  logs, or stored format; `PinCryptoTest` locks these invariants.
 - `app/build.gradle.kts`:
   - zero `implementation`, `api`, `compileOnly`, `runtimeOnly`,
     `androidTestImplementation`, `debugImplementation`, `releaseImplementation`,
@@ -58,21 +79,34 @@ Manifest parsing rules:
 
 - Allowed components only: launcher `MainActivity`, HOME `MonoHomeActivity`,
   and `MonoLiveWallpaperService` guarded by `BIND_WALLPAPER`. No provider,
-  tile service, AccessibilityService, broadcast receiver, or exported background
-  service beyond the live wallpaper service contract.
+  tile service, AccessibilityService, NotificationListenerService, broadcast
+  receiver, or exported background service beyond the live wallpaper service
+  contract.
 - Manifest queries must match actual `PackageManager`/`LauncherApps` usage:
-  MAIN/LAUNCHER, MAIN/HOME, SET_WALLPAPER, PICK_IMAGES, and the eleven OEM
-  wallpaper/personalization packages listed in `SKILL.md`. Never add
-  `QUERY_ALL_PACKAGES` or an unqueried package.
+  MAIN/LAUNCHER, MAIN/HOME, SET_WALLPAPER, PICK_IMAGES, standard icon-pack theme
+  intents (`org.adw.launcher.THEMES`,
+  `org.adw.launcher.icons.ACTION_PICK_ICON`, `com.novalauncher.THEME`,
+  `com.teslacoilsw.launcher.THEME`, `com.anddoes.launcher.THEME`,
+  `com.gau.go.launcherex.theme`, `net.oneplus.launcher.icons.ICONPACK`),
+  `ginlemon.iconpackstudio` only for the installed-state check, and the eleven
+  OEM wallpaper/personalization packages listed in `SKILL.md`. Never add
+  `QUERY_ALL_PACKAGES`, a Shizuku package, or an unqueried package.
 - `allowBackup="false"`, no cloud backup, no network permission, no external
-  storage/media write, no package deletion. All `monoui_prefs` state, favorites,
-  live wallpaper seed, and app-private `live_bw_wallpaper.png` remain local.
+  storage/media write, no package deletion, no exact alarm or location access.
+  All `monoui_prefs` state, slots/folders/widget stacks/categories, favorites,
+  PIN hash and lockout state, icon style/pack settings, live wallpaper seed, and
+  app-private `live_bw_wallpaper.png` remain local.
 - No secrets or signing material in the repo or logs. Release signing resolves
   from external env/properties and `-PrequireReleaseSigning=true` fails closed.
 - Play/UPI purity also means no Accessibility overlays, no permission-monitoring
-  bypass, no background polling or foreground services, and no privileged
-  instrumentation. Settings navigation uses built-in intents in
-  `SystemSettingsNavigator` with resolve/try-catch fallbacks.
+  bypass, no notification-reading service, no background polling or foreground
+  services, and no privileged instrumentation. Settings navigation uses built-in
+  intents in `SystemSettingsNavigator` with resolve/try-catch fallbacks; the
+  alarm line uses `AlarmManager.getNextAlarmClock()` plus
+  `ACTION_NEXT_ALARM_CLOCK_CHANGED`, never polling.
+- Icon packs are never bundled: only installed external packs discovered through
+  declared theme intents load at runtime, and user-exported Icon Pack Studio
+  packs remain personal-use assets outside the APK/AAB.
 
 ## Binary and build auditing
 
@@ -98,10 +132,12 @@ Run on a built release APK:
   embedded manifest (aapt2 proto XML with plain XML fallback) and enforce only
   `SET_WALLPAPER` plus `allowBackup="false"`; anything unreadable or
   unverifiable fails closed.
-- The release APK must be strictly under 180000 bytes, contain zero bundled
+- The release APK must be strictly under 320000 bytes (v2.0.0 target
+  180000-260000 bytes; v1.3.0 reference 123998 bytes), contain zero bundled
   PNG/JPG/JPEG/WebP assets, zero `kotlin/` or `.kotlin_module` entries, and zero
   `res/layout` entries. `app/build/outputs/bundle/release/app-release.aab` must
-  build through `bundleRelease`.
+  build through `bundleRelease`; all twelve pure-JVM suites with at least 120
+  tests must pass with 0 skipped and `lintRelease` 0 errors / 0 warnings.
 
 ## Fixture and negative-test matrix
 
@@ -109,17 +145,20 @@ Run on a built release APK:
 | :--- | :--- |
 | Live repo default run | exit 0, `RESULT: PASS` |
 | Manifest only `SET_WALLPAPER` and `allowBackup="false"` | exit 0, `RESULT: PASS` |
-| Manifest with `INTERNET`, `QUERY_ALL_PACKAGES`, `WRITE_SECURE_SETTINGS`, `BIND_ACCESSIBILITY_SERVICE`, `READ_MEDIA_IMAGES`, `REQUEST_DELETE_PACKAGES`, or `RECEIVE_BOOT_COMPLETED` | nonzero, violation names file and permission, `RESULT: FAIL` |
+| Manifest with `INTERNET`, `QUERY_ALL_PACKAGES`, `WRITE_SECURE_SETTINGS`, `BIND_ACCESSIBILITY_SERVICE`, `BIND_NOTIFICATION_LISTENER_SERVICE`, `SCHEDULE_EXACT_ALARM`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `FOREGROUND_SERVICE*`, `READ_MEDIA_IMAGES`, `REQUEST_DELETE_PACKAGES`, or `RECEIVE_BOOT_COMPLETED` | nonzero, violation names file and permission, `RESULT: FAIL` |
 | `android:allowBackup="true"` or `tools:allowBackup="false"` spoof | nonzero, requires exact `android:allowBackup="false"` |
 | Permission dump (`aapt2`, dumpsys, or `--permissions-file`) adding `moe.shizuku.manager.permission.API_V23`, a custom `com.example.*` permission, or omitting `SET_WALLPAPER` | nonzero, names offending permission or missing required entry, `RESULT: FAIL`; empty/unparseable dumps also fail closed |
 | Non-manifest XML root | nonzero, message states manifest root requirement |
-| Source with Shizuku word, `Runtime.getRuntime().exec(`, spaced or multiline exec, `ProcessBuilder("sh", ...)`, or `/system/bin/sh` | nonzero with `file:line`, `RESULT: FAIL` |
+| Source with Shizuku word, `Runtime.getRuntime().exec(`, spaced or multiline exec, `ProcessBuilder("sh", ...)`, `/system/bin/sh`, `CONTEXT_INCLUDE_CODE`, notification-listener/exact-alarm/location/foreground-service token | nonzero with `file:line`, `RESULT: FAIL` |
+| Source with unhardened `SAXParserFactory.newInstance()` or `DocumentBuilderFactory.newInstance()` lacking `disallow-doctype-decl` or `FEATURE_SECURE_PROCESSING` | nonzero with `unhardened XML parsing`, `RESULT: FAIL` |
+| Source where every XML factory file sets both `disallow-doctype-decl` and `FEATURE_SECURE_PROCESSING` | exit 0, `RESULT: PASS` |
 | Empty source directory or source without `.java` files | nonzero, reports no `.java` files found, `RESULT: FAIL` |
 | Clean source plus manifest with `INTERNET` | nonzero on manifest only |
 | `--permissions-file` with forbidden extra permission | nonzero, `RESULT: FAIL` |
 | `--permissions-file` with only `android.permission.SET_WALLPAPER` | exit 0, `RESULT: PASS` |
 | `--permissions-file` with no permission lines | nonzero (fail closed) |
 | `--apk` with missing file, missing `aapt2`, extra permission dump, or empty dump | nonzero (fail closed) |
+| `--aab` missing or malformed zip or extra permission | nonzero (fail closed) |
 | Gradle `implementation`, `api`, `compileOnly`, `aidl = true`, or extra `testImplementation` | nonzero with `file:line`, `RESULT: FAIL` |
 | ProGuard rule naming Shizuku | nonzero with `file:line`, `RESULT: FAIL` |
 | Clean minimal fixture across all four overrides | exit 0, `RESULT: PASS` |

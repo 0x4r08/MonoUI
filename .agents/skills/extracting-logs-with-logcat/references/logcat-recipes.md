@@ -130,9 +130,9 @@ Keep warning/error/fatal logging. Do not strip `kotlin.jvm.internal.Intrinsics`.
 - `scripts/verify_device.sh` asserts zero `FATAL EXCEPTION` / `AndroidRuntime`
   crashes and zero `ANR in com.monoui.app` on permission-less cold launches of
   `MainActivity` and `MonoHomeActivity`.
-- Play-safe v1.3.0 has no runtime permission grants or Shizuku step; verify
+- Play-safe v2.0.0 has no runtime permission grants or Shizuku step; verify
   only install-time `SET_WALLPAPER` via `dumpsys package` and expect no
   `SecurityException` / `Permission Denial` from MonoUI.
-- There are no Quick Settings tiles or background services in v1.3.0; use
+- There are no Quick Settings tiles or background services in v2.0.0; use
   `adb logcat -b events -v descriptive` for `wm_*` / `am_*` state changes and
   `dumpsys wallpaper` to confirm static live wallpaper rendering.

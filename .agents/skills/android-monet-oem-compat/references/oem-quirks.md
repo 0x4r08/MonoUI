@@ -1,16 +1,19 @@
 # OEM Quirks, Package Queries, and Intent Fallbacks
 
-Live MonoUI v1.3.0 manifest (`app/src/main/AndroidManifest.xml`) keeps
+Live MonoUI v2.0.0 manifest (`app/src/main/AndroidManifest.xml`) keeps
 `android:allowBackup="false"`, requests only install-time
 `android.permission.SET_WALLPAPER`, and declares queries for MAIN/LAUNCHER,
-MAIN/HOME, SET_WALLPAPER, PICK_IMAGES, and only the OEM
+MAIN/HOME, SET_WALLPAPER, PICK_IMAGES, standard icon-pack theme intents, the
+`ginlemon.iconpackstudio` installed-state check package, and only the OEM
 wallpaper/personalization packages actually queried by live
 `OemProfile`/`SystemSettingsNavigator` code. There is no Shizuku package query,
-no `QUERY_ALL_PACKAGES`, no privileged settings permission, and no shell
-execution. Add a package query only when production code actually resolves that
-package through `PackageManager` (`getLaunchIntentForPackage`, `resolveActivity`,
-`queryIntentActivities`, `getPackageInfo`). Implicit `startActivity` calls do not
-need a package query; explicit package launches and launch-intent lookups do.
+no `QUERY_ALL_PACKAGES`, no privileged settings permission, no notification
+listener, exact-alarm, location, foreground-service permission, no
+`CONTEXT_INCLUDE_CODE`, and no shell execution. Add a package query only when
+production code actually resolves that package through `PackageManager`
+(`getLaunchIntentForPackage`, `resolveActivity`, `queryIntentActivities`,
+`getPackageInfo`). Implicit `startActivity` calls do not need a package query;
+explicit package launches and launch-intent lookups do.
 
 ## Manifest query allowlist (exact live set)
 
@@ -18,12 +21,19 @@ need a package query; explicit package launches and launch-intent lookups do.
   `android.intent.category.LAUNCHER` (app catalog);
   `android.intent.action.MAIN` plus `android.intent.category.HOME` (launcher/role
   detection); `android.intent.action.SET_WALLPAPER` (wallpaper/style resolution);
-  `android.provider.action.PICK_IMAGES` (Photo Picker resolution).
+  `android.provider.action.PICK_IMAGES` (Photo Picker resolution); icon-pack
+  theme actions `org.adw.launcher.THEMES`,
+  `org.adw.launcher.icons.ACTION_PICK_ICON`, `com.novalauncher.THEME`,
+  `com.teslacoilsw.launcher.THEME`, `com.anddoes.launcher.THEME`,
+  `com.gau.go.launcherex.theme`, and `net.oneplus.launcher.icons.ICONPACK`
+  (queried by `ExternalIconPackLoader` via `queryIntentActivities`).
 - Package queries: `com.google.android.apps.wallpaper`, `com.android.wallpaper`,
   `com.motorola.personalize`, `com.samsung.android.app.dressroom`,
   `com.samsung.android.themestore`, `com.android.thememanager`,
   `com.miui.miwallpaper`, `com.oplus.wallpapers`,
-  `com.heytap.themestore`, `com.nothing.wallpaper`, `com.bbk.theme`.
+  `com.heytap.themestore`, `com.nothing.wallpaper`, `com.bbk.theme`, plus
+  `ginlemon.iconpackstudio` only for `getPackageInfo` installed-state check that
+  selects the "Open Icon Pack Studio" vs "How to export" setup label.
 
 ## Vendor matrix
 
@@ -52,12 +62,47 @@ need a package query; explicit package launches and launch-intent lookups do.
 | `com.heytap.themestore` | OPPO/Realme theme store shortcut lookup. | Declared package query. |
 | `com.nothing.wallpaper` | Nothing OS wallpaper shortcut lookup. | Declared package query. |
 | `com.bbk.theme` | Vivo/iQOO theme shortcut lookup. | Declared package query. |
+| `ginlemon.iconpackstudio` | Installed-state check behind the Icon Pack Studio setup card button label ("Open Icon Pack Studio" vs "How to export"); no network or asset copy. | Declared package query only because live code calls `getPackageInfo`; never `QUERY_ALL_PACKAGES`. |
 | `com.android.settings` | Explicit Settings launch only if code checks or resolves the package. | Current fallback uses implicit `Settings.ACTION_HOME_SETTINGS`, `ACTION_DISPLAY_SETTINGS`, `ACTION_ACCESSIBILITY_SETTINGS`, and `ACTION_SETTINGS`, so do not add a package query unless code queries it. |
 | `com.miui.securitycenter` | HyperOS security/permission settings explicit launch only if code resolves it. | Add only when actually queried; always fall back to `Settings.ACTION_SETTINGS`. |
 | `com.samsung.android.themecenter` | Samsung Theme Center entry only if code resolves it. | Add only when actually queried; always fall back to `Settings.ACTION_SETTINGS`. |
 
 Do not add any other package name unless it is verified on-device and actually
-queried by MonoUI code. Never add a Shizuku package or `QUERY_ALL_PACKAGES`.
+queried by MonoUI code. Never add a Shizuku package, a location/alarm package
+query, or `QUERY_ALL_PACKAGES`. Icon-pack theme actions are intent queries, not
+package queries; implicit IPS/Play `startActivity` intents require no package
+query.
+
+## v2.0.0 cross-vendor behavior notes
+
+- **RenderEffect and cross-window blur:** `WallpaperBlurHelper` applies
+  `RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)` to the
+  target view on API 31+ and guards `Window.setBackgroundBlurRadius` with
+  `WindowManager.isCrossWindowBlurEnabled()`. Some devices/GPU drivers return
+  false or omit cross-window blur support; the listener registered in
+  `onStart()` must be removed in `onStop()` and the blur effect must fall back
+  to null/transparent rendering without crashing. Radius clamps to 0..32px via
+  `HomeLayoutMath.clampBlurRadius`; never assume one OEM GPU supports blur.
+- **Alarm line with zero polling:** read `AlarmManager.getNextAlarmClock()`,
+  refresh only through `AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED`, hide the
+  line when null, and register/unregister the receiver in `onStart()`/`onStop()`
+  (and cleanup in `onDestroy()`). This works across Pixel, Samsung, HyperOS,
+  ColorOS, Nothing, and Vivo without `SCHEDULE_EXACT_ALARM` or location access.
+- **Native monochrome layer:** on API 33+ (`supportsNativeMonochromeLayer`)
+  `AdaptiveIconDrawable.getMonochrome()` may be null on some OEM apps; fall back
+  to Tier 3 foreground/legacy knockout instead of showing a blank or boxed tile.
+- **Icon pack discovery on OEM skins:** Samsung/Xiaomi/ColorOS may restrict or
+  brand theme stores, but standard ADW/Nova/Tesla/AndDoes/GO/OnePlus intent
+  queries still find user-installed external packs (including Icon Pack Studio
+  APK exports such as Everywhere Transparently) when declared in manifest
+  `queries`. If a pack is uninstalled or updated, invalidate cached pack data via
+  `LauncherApps.Callback` and fall back to `FRAMELESS_AUTO` without losing slots
+  or settings. Never bundle third-party icon assets; exports are personal-use.
+- **App categories and large screens:** `ApiCapabilities.supportsAppCategory` is
+  true from API 26+ (all live APIs), so `ApplicationInfo.category` can be read
+  directly and supplemented by `AppCategorizer` offline rules. On 600dp+
+  foldables/tablets, keep the 600dp centered column and preserve wallpaper
+  aspect exactly as in API 35/36 rules.
 
 ## Ordered intent fallback chains
 
@@ -113,13 +158,38 @@ queried by MonoUI code. Never add a Shizuku package or `QUERY_ALL_PACKAGES`.
 ### Predictive back (`MonoHomeActivity`)
 
 1. On API 33+ (`ApiCapabilities.supportsPredictiveBackApi`), register an
-   `OnBackInvokedCallback` through `OnBackInvokedDispatcher`: close the open
-   drawer, else clear search, else silently consume back on clean Home. Never
-   call `finish()`.
+   `OnBackInvokedCallback` through `OnBackInvokedDispatcher`: close open
+   dialog, else close Search/Calc overlay, else exit Edit Mode, else return from
+   Widget/App page to Home, else silently consume back on clean Home. Never call
+   `finish()`.
 2. On API 31-32, Home back must also never finish the launcher.
 3. Do not add `KEYCODE_BACK` handling; manifest keeps
    `enableOnBackInvokedCallback="true"` for API 33-35 consistency with API 36+
    defaults. Deregister the back callback in `onDestroy()`.
+
+### Icon pack discovery and Icon Pack Studio setup (`ExternalIconPackLoader`)
+
+1. In `onStart()`/refresh, call `PackageManager.queryIntentActivities` for each
+   declared theme intent action: `org.adw.launcher.THEMES`,
+   `org.adw.launcher.icons.ACTION_PICK_ICON`, `com.novalauncher.THEME`,
+   `com.teslacoilsw.launcher.THEME`, `com.anddoes.launcher.THEME`,
+   `com.gau.go.launcherex.theme`, and `net.oneplus.launcher.icons.ICONPACK`.
+   Deduplicate by package name, skip `context.getPackageName()`, and show label
+   and version.
+2. Build pack context with `context.createPackageContext(pkg, 0)` only; never
+   pass `CONTEXT_INCLUDE_CODE`. Load `res/xml/appfilter.xml` via `XmlPullParser`
+   plus `AppFilterParser.AppFilterBuilder`, fallback `res/raw/appfilter.xml`,
+   fallback `assets/appfilter.xml`, all through XXE-hardened bounded parsing.
+3. Check `ginlemon.iconpackstudio` with `getPackageInfo` only to choose the
+   setup button label; use an implicit launch intent for "Open Icon Pack Studio"
+   with no package query or network call. Show the export guide text otherwise:
+   Library -> Everywhere Transparently -> menu -> Export as APK -> pick in MonoUI.
+4. On pack uninstall/update (`LauncherApps.Callback`), invalidate cached pack
+   data and fall back to `FRAMELESS_AUTO` without dropping slots or settings.
+   Resolve target drawables through `getIdentifier`, `getDrawableForDensity`/
+   `getDrawable` inside try/catch for `NameNotFoundException`,
+   `Resources.NotFoundException`, `SecurityException`, and `OutOfMemoryError`;
+   never bundle icon-pack assets.
 
 ## Troubleshooting notes
 
@@ -143,6 +213,15 @@ queried by MonoUI code. Never add a Shizuku package or `QUERY_ALL_PACKAGES`.
   standard distribution channel or ADB install; on Samsung One UI Auto Blocker
   may block sideloading, so use Play or temporarily allow install. No privileged
   permission grant or background service is required.
+- **Blur disabled or GPU driver limited:** if
+  `WindowManager.isCrossWindowBlurEnabled()` is false or the listener reports
+  disabled, keep `Window.setBackgroundBlurRadius(0)` or skip it and rely on
+  view-level `RenderEffect` (API 31+) or a plain translucent scrim; never crash
+  or block the UI. Remove the listener in `onStop()`/`onDestroy()`.
+- **External icon pack vanished:** pack uninstall or update can leave cached
+  drawables invalid; invalidate pack data and render with `FRAMELESS_AUTO`.
+  A null `getMonochrome()` on API 33+ or pack drawable failure falls through to
+  Tier 3 knockout rather than blank icons.
 - **No single-device assumptions:** live `OemProfile` classifies
   manufacturer/brand from `Build.MANUFACTURER`/`Build.BRAND`; it only adjusts
   hints, ordered shortcuts, grayscale guidance, and color notes. Every feature

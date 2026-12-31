@@ -251,7 +251,9 @@ public final class AppCatalog {
                     loadedLabel = null;
                 }
                 String label = loadedLabel != null ? loadedLabel.toString() : cls;
-                records.add(new AppCatalogFilter.AppRecord(pkg, cls, label));
+                int category = activity.applicationInfo != null
+                    ? activity.applicationInfo.category : -1;
+                records.add(new AppCatalogFilter.AppRecord(pkg, cls, label, category));
             }
         }
         records = AppCatalogFilter.excludePackage(records, appContext.getPackageName());

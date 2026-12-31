@@ -81,7 +81,7 @@ ROUTING_CASES = [
         "all",
     ),
     (
-        "Run hostile pre-release review before tagging v1.3.0",
+        "Run hostile pre-release review before tagging v2.0.0",
         {"adversarial-android-review"},
         "all",
     ),
@@ -103,6 +103,31 @@ ROUTING_CASES = [
     (
         "Tune Rec.601 ColorMatrix luminance recipe for gallery decode",
         {"android-bitmap-wallpaper"},
+        "all",
+    ),
+    (
+        "Load external icon pack appfilter with Icon Pack Studio",
+        {"android-bitmap-wallpaper"},
+        "all",
+    ),
+    (
+        "Knockout flood-fill frameless icon transparency",
+        {"android-bitmap-wallpaper"},
+        "all",
+    ),
+    (
+        "Smart Launcher 6 replica snap pages categories",
+        {"monoui-zero-bloat-java"},
+        "all",
+    ),
+    (
+        "PIN hidden apps salted SHA-256 backoff",
+        {"play-store-zero-priv-security"},
+        "all",
+    ),
+    (
+        "Built-in offline calculator evaluator for search",
+        {"monoui-zero-bloat-java"},
         "all",
     ),
 ]
@@ -949,8 +974,8 @@ def stale_docs_guard_problems(skills_dir: Path, root: Path):
         except ValueError:
             label = path
         lowered = text.lower()
-        if "180000" not in text:
-            issues.append(f"{label}: missing 180000 byte ceiling baseline")
+        if "320000" not in text:
+            issues.append(f"{label}: missing 320000 byte ceiling baseline")
         if "zero runtime dependencies" not in lowered:
             issues.append(f"{label}: missing zero runtime dependencies baseline")
     stale_regexes = [
@@ -1072,7 +1097,7 @@ def run_documentation_contracts(report: Report) -> None:
     else:
         normalized_install = " ".join(install_text.lower().split())
         play_safe_ok = (
-            "play-safe v1.3.0" in normalized_install
+            "play-safe v2.0.0" in normalized_install
             and "no shizuku" in normalized_install
             and "no adb permission grants" in normalized_install
             and "set_wallpaper" in normalized_install
@@ -1092,20 +1117,20 @@ def run_documentation_contracts(report: Report) -> None:
         if play_safe_ok:
             report.ok(
                 "installing SKILL Play-safe docs",
-                "describes device-agnostic v1.3.0 permission checks, cold launches, self-test; no privileged/theme backup claims",
+                "describes device-agnostic v2.0.0 permission checks, cold launches, self-test; no privileged/theme backup claims",
             )
         else:
             report.fail(
                 "installing SKILL Play-safe docs",
-                "document device-agnostic v1.3.0 SET_WALLPAPER-only checks, no Shizuku/ADB grants, MainActivity/MonoHomeActivity cold launches, live wallpaper, monoui_prefs, self-test",
+                "document device-agnostic v2.0.0 SET_WALLPAPER-only checks, no Shizuku/ADB grants, MainActivity/MonoHomeActivity cold launches, live wallpaper, monoui_prefs, self-test",
             )
     guard_issues = stale_docs_guard_problems(SKILLS_DIR, ROOT)
     if guard_issues:
-        report.fail("stale v1.3 docs guard", "; ".join(guard_issues[:6]))
+        report.fail("stale docs guard", "; ".join(guard_issues[:6]))
     else:
         report.ok(
-            "stale v1.3 docs guard",
-            "zero stale v1.2 claims; v1.3 zero-dependency and 180000 baselines present",
+            "stale docs guard",
+            "zero stale v1.2 claims; v2.0.0 zero-dependency and 320000 baselines present",
         )
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_root = Path(temp_dir)
@@ -1114,7 +1139,7 @@ def run_documentation_contracts(report: Report) -> None:
         forbidden = fake_skills / "monoui-zero-bloat-java" / "references" / "forbidden-deps.md"
         rubric.parent.mkdir(parents=True)
         forbidden.parent.mkdir(parents=True)
-        clean_contract = "v1.3.0 zero runtime dependencies 180000\n"
+        clean_contract = "v2.0.0 zero runtime dependencies 320000\n"
         rubric.write_text(clean_contract, encoding="utf-8")
         forbidden.write_text(clean_contract, encoding="utf-8")
         missing_issues = stale_docs_guard_problems(fake_skills, temp_root)
@@ -1158,6 +1183,20 @@ def run_documentation_contracts(report: Report) -> None:
             report.fail(
                 "stale docs guard allows negative forbidden lists",
                 "negative forbidden-list wording was rejected: " + "; ".join(negative_list_issues),
+            )
+        rubric.write_text(
+            "v2.0.0 zero runtime dependencies 180000\n", encoding="utf-8"
+        )
+        old_baseline_issues = stale_docs_guard_problems(fake_skills, temp_root)
+        if any("320000" in issue for issue in old_baseline_issues):
+            report.ok(
+                "stale docs guard old 180000 baseline rejected",
+                "missing 320000 ceiling baseline rejected in fixture",
+            )
+        else:
+            report.fail(
+                "stale docs guard old 180000 baseline rejected",
+                "old fixture was not rejected: " + "; ".join(old_baseline_issues),
             )
 
 
@@ -2201,6 +2240,22 @@ def run_guardrail_regressions(report: Report) -> None:
             (clean_src / "Clean.java").write_text(
                 "class Clean { void ok() {} }\n", encoding="utf-8"
             )
+            (clean_src / "HardenedXml.java").write_text(
+                "import javax.xml.XMLConstants;\n"
+                "import javax.xml.parsers.DocumentBuilderFactory;\n"
+                "import javax.xml.parsers.SAXParserFactory;\n"
+                "class HardenedXml {\n"
+                "  void harden() throws Exception {\n"
+                "    SAXParserFactory sax = SAXParserFactory.newInstance();\n"
+                '    sax.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);\n'
+                "    sax.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);\n"
+                "    DocumentBuilderFactory dom = DocumentBuilderFactory.newInstance();\n"
+                '    dom.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);\n'
+                "    dom.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
             manifest_header = (
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
@@ -2318,6 +2373,29 @@ def run_guardrail_regressions(report: Report) -> None:
                 "LiteralShell.java": (
                     'class LiteralShell { void f() { String a = "sh"; String b = "-c"; } }\n'
                 ),
+                "ContextInclude.java": (
+                    "class ContextInclude { int f = 1; /* CONTEXT_INCLUDE_CODE */ }\n"
+                ),
+                "BindNls.java": (
+                    'class BindNls { String p = "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"; }\n'
+                ),
+                "ExactAlarm.java": (
+                    'class ExactAlarm { String p = "android.permission.SCHEDULE_EXACT_ALARM"; }\n'
+                ),
+                "LocationPerm.java": (
+                    'class LocationPerm { String p = "ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION"; }\n'
+                ),
+                "ForegroundSvc.java": (
+                    'class ForegroundSvc { String p = "android.permission.FOREGROUND_SERVICE_CAMERA"; }\n'
+                ),
+                "UnhardenedSax.java": (
+                    "class UnhardenedSax { Object f() throws Exception { "
+                    "return javax.xml.parsers.SAXParserFactory.newInstance(); } }\n"
+                ),
+                "UnhardenedDom.java": (
+                    "class UnhardenedDom { Object f() throws Exception { "
+                    "return javax.xml.parsers.DocumentBuilderFactory.newInstance(); } }\n"
+                ),
             }
             for filename, content in bad_files.items():
                 (bad_src / filename).write_text(content, encoding="utf-8")
@@ -2340,6 +2418,14 @@ def run_guardrail_regressions(report: Report) -> None:
                 "LiteralShell.java:1",
                 'literal "sh"',
                 'literal "-c"',
+                "ContextInclude.java:1",
+                "BindNls.java:1",
+                "ExactAlarm.java:1",
+                "LocationPerm.java:1",
+                "ForegroundSvc.java:1",
+                "UnhardenedSax.java:1",
+                "UnhardenedDom.java:1",
+                "unhardened XML parsing",
             ]
             report_audit_failure(
                 "audit_play_safety forbidden source patterns",
@@ -2383,6 +2469,11 @@ def run_guardrail_regressions(report: Report) -> None:
                 "android.permission.REQUEST_DELETE_PACKAGES",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.FOREGROUND_SERVICE",
+                "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+                "android.permission.SCHEDULE_EXACT_ALARM",
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.FOREGROUND_SERVICE_CAMERA",
             ]
             all_failed = True
             for index, permission in enumerate(forbidden_permissions):
@@ -3051,28 +3142,28 @@ def run_guardrail_regressions(report: Report) -> None:
                     check=False,
                 )
 
-            proc = run_gate(write_xml("ok", 79))
+            proc = run_gate(write_xml("ok", 120))
             if (
                 proc.returncode == 0
                 and "RESULT: PASS" in proc.stdout
-                and "79/79 executed" in proc.stdout
+                and "120/120 executed" in proc.stdout
             ):
                 report.ok(
-                    "run_full_gate test stats accepts clean 79",
-                    "79/79 executed, 0 skipped/failures/errors, baseline 79",
+                    "run_full_gate test stats accepts clean 120",
+                    "120/120 executed, 0 skipped/failures/errors, baseline 120",
                 )
             else:
                 report.fail(
-                    "run_full_gate test stats accepts clean 79",
+                    "run_full_gate test stats accepts clean 120",
                     f"exit {proc.returncode} output={proc.stdout.strip()[:200]!r}",
                 )
 
             negative_cases = [
-                ("skipped", (79, 1, 0, 0), "must have 0 skipped"),
-                ("failures", (79, 0, 1, 0), "must have 0 failures"),
-                ("errors", (79, 0, 0, 1), "must have 0 failures and 0 errors"),
-                ("old 44 floor", (44, 0, 0, 0), "expected at least 79"),
-                ("below baseline", (78, 0, 0, 0), "expected at least 79"),
+                ("skipped", (120, 1, 0, 0), "must have 0 skipped"),
+                ("failures", (120, 0, 1, 0), "must have 0 failures"),
+                ("errors", (120, 0, 0, 1), "must have 0 failures and 0 errors"),
+                ("old 79 floor", (79, 0, 0, 0), "expected at least 120"),
+                ("below baseline", (119, 0, 0, 0), "expected at least 120"),
             ]
             for label, values, expected_text in negative_cases:
                 slug = label.replace(" ", "-")

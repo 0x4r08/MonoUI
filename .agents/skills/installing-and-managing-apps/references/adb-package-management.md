@@ -32,7 +32,7 @@ adb install -r -d --user current app-debug.apk
 adb install-multiple -r -t -g base-master.apk base-arm64_v8a.apk base-xxhdpi.apk
 ```
 
-MonoUI v1.3.0 release APK installs with `adb install -r
+MonoUI v2.0.0 release APK installs with `adb install -r
 app/build/outputs/apk/release/app-release.apk`. The Play artifact is the AAB
 from `./gradlew bundleRelease`; upload it to Play or test via a bundle-aware
 tool, while direct device QA installs the APK. `-g` declares no extra effect on
@@ -53,7 +53,7 @@ MonoUI because it has no manifest runtime permissions.
 
 ## Permissions
 
-MonoUI v1.3.0 is Play-safe: the manifest requests only install-time
+MonoUI v2.0.0 is Play-safe: the manifest requests only install-time
 `android.permission.SET_WALLPAPER` and no runtime permissions, Shizuku bridge,
 or privileged settings permission. Verify with:
 

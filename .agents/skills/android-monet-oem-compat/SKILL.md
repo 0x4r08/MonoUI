@@ -1,32 +1,38 @@
 ---
 name: android-monet-oem-compat
-description: "Use for Android 12, 13, 14, 15, 16, 17 (API 31-37) capability tiering, accent_color/theme_style/MONOCHROMATIC OS behavior, ROLE_HOME, predictive back with OnBackInvokedDispatcher, Photo Picker gating, edge-to-edge and WindowInsets, Android 16/17 600dp resizability, WallpaperColors hints and static live wallpaper, Color Correction fallbacks, MainActivity Monet theme rotation, config-change, and Activity recreation, and OEM vendor quirks for Pixel, Motorola, Samsung One UI, Xiaomi/Redmi/POCO HyperOS, OnePlus/OPPO/Realme, Nothing OS, or Vivo/iQOO. Do NOT use for MonoUI dependency or APK/AAB budget checks, Play Store permission audits, or bitmap ColorMatrix math."
+description: "Use for Android 12, 13, 14, 15, 16, 17 (API 31-37) capability tiering, accent_color/theme_style/MONOCHROMATIC OS behavior, ROLE_HOME, predictive back with OnBackInvokedDispatcher, Photo Picker gating, edge-to-edge and WindowInsets, Android 16/17 600dp resizability, WallpaperColors hints and static live wallpaper, Color Correction fallbacks, MainActivity Monet theme rotation, config-change, Activity recreation, RenderEffect blur and cross-window blur guard, AdaptiveIconDrawable getMonochrome, AlarmManager next-alarm zero polling, icon pack theme intent queries, and OEM vendor quirks for Pixel, Motorola, Samsung One UI, Xiaomi/Redmi/POCO HyperOS, OnePlus/OPPO/Realme, Nothing OS, or Vivo/iQOO. Do NOT use for MonoUI dependency or APK/AAB budget checks, Play Store permission audits, or bitmap ColorMatrix math."
 ---
 
 # Android 12-17 Capability Tiering and OEM Compatibility
 
 Use before changing API-gated code, launcher/role flows, Photo Picker,
 predictive back, edge-to-edge insets, large-screen layout, live wallpaper color
-hints, settings navigation, or OEM guidance. Read
+hints, RenderEffect/cross-window blur, native monochrome layers, alarm-clock
+readout, icon-pack discovery queries, settings navigation, or OEM guidance. Read
 `references/api-31-37-matrix.md` for the complete API 31-37 tier table and
 `references/oem-quirks.md` for vendor behavior, manifest queries, intent
 fallbacks, and troubleshooting.
 
-## Live v1.3.0 zero-privilege baseline
+## Live v2.0.0 zero-privilege baseline
 
 - `app/build.gradle.kts`: minSdk 31 (Android 12), compileSdk 36, targetSdk 36,
-  Java 17, versionCode 4, versionName `1.3.0`.
+  Java 17, versionCode 5, versionName `2.0.0`, zero runtime dependencies.
 - Live pure-Java `ApiCapabilities`
   (`app/src/main/java/com/monoui/app/core/ApiCapabilities.java`) and
   `OemProfile` (same package) have zero Android imports and take explicit
-  `sdkInt`/strings. Live tests: `ApiCapabilitiesTest` (5) and `OemProfileTest`
-  (9) inside the 79-test six-suite JVM baseline.
+  `sdkInt`/strings. Live tests: `ApiCapabilitiesTest` and `OemProfileTest`
+  inside the v2.0.0 twelve-suite pure-JVM baseline (at least 120 tests, 0
+  skipped).
 - `ApiCapabilities` exposes `MIN_SUPPORTED_SDK = 31`,
-  `MAX_TESTED_SDK = 37`, `supportsSystemPhotoPicker`, `supportsThemedIcons`,
-  `supportsAutoForcedThemedIcons`, `supportsPredictiveBackApi`,
-  `supportsWallpaperColorHints`, `supportsRoleHome`, `requiresEdgeToEdge`, and
-  `enforcesLargeScreenResizability`.
-- v1.3.0 is Play-safe and zero-privilege: it does **not** write SystemUI theme
+  `MAX_TESTED_SDK = 37`, `supportsSystemPhotoPicker`,
+  `supportsThemedIcons`, `supportsAutoForcedThemedIcons`,
+  `supportsPredictiveBackApi`, `supportsWallpaperColorHints`,
+  `supportsRoleHome`, `requiresEdgeToEdge`,
+  `enforcesLargeScreenResizability`, and the v2.0.0 gates
+  `supportsNativeMonochromeLayer` (API 33+),
+  `supportsRenderEffectBlur` (API 31+), and `supportsAppCategory` (API 26+;
+  always true across API 31-37).
+- v2.0.0 is Play-safe and zero-privilege: it does **not** write SystemUI theme
   JSON (`theme_customization_overlay_packages`), does not use Shizuku,
   privileged settings permissions, AIDL, or Quick Settings tiles. The
   `accent_color`/`theme_style`/`MONOCHROMATIC` facts in the matrix explain
@@ -43,29 +49,68 @@ fallbacks, and troubleshooting.
   through `UiFactory.cappedContentWidth(...)`, and keep transparent bars in
   `app/src/main/res/values/themes.xml`. `MonoHomeActivity` handles
   `systemBars() | ime()` insets non-cumulatively.
-- `MonoHomeActivity` is the B&W `CATEGORY_HOME` launcher: `Theme.MonoUI.Home`,
-  `singleTask`, `clearTaskOnLaunch`, `stateNotNeeded`, `excludeFromRecents`, and
-  a 600dp centered layout. It registers an API 33+ `OnBackInvokedCallback`
-  through `OnBackInvokedDispatcher` to close the drawer/clear search, never
-  finishes on Home back, and avoids `KEYCODE_BACK` handling. Manifest sets
+- `MonoHomeActivity` is the Smart Launcher 6 Pro replica `CATEGORY_HOME`
+  launcher: `Theme.MonoUI.Home`, `singleTask`, `clearTaskOnLaunch`,
+  `stateNotNeeded`, `excludeFromRecents`, and a 600dp centered layout. It hosts
+  `SnapPageLayout` (optional Widget Page, Home Page with `LEFT_RAIL` default and
+  presets, Auto-Categorized App Page), header/widget stacks/popup widgets
+  through `WidgetHostController`, and registers an API 33+
+  `OnBackInvokedCallback` through `OnBackInvokedDispatcher` (dialogs -> Search/
+  Calc overlay -> Edit Mode -> return from Widget/App page to Home -> silently
+  consume clean Home; never calls `finish()`), avoids `KEYCODE_BACK` handling,
+  and deregisters callbacks/receivers in `onDestroy()`. Manifest sets
   `enableOnBackInvokedCallback="true"`.
 - `SystemSettingsNavigator` opens built-in settings without restricted
   permissions: `ROLE_HOME` request via `RoleManager` with Home/Settings
   fallbacks, Color Correction with resolve/try-catch fallbacks, OEM wallpaper and
-  style shortcuts, live wallpaper picker, and App Info.
+  style shortcuts, live wallpaper picker, App Info, and safe implicit
+  Icon Pack Studio/Play intents.
 - `app/src/main/res/mipmap-anydpi/ic_launcher.xml` declares a `monochrome` layer
-  pointing at `@drawable/ic_launcher_monochrome`. Local B&W icon rendering uses
-  `IconGrayscaleRenderer`/`IconRenderMath` styles (`MONO_LIGHT`, `MONO_DARK`,
-  `MONO_NOIR`, `TEXT_ONLY`) and optional pinned shortcuts through
-  `ShortcutPinHelper`; there is no Shizuku themed-icon toggle.
+  pointing at `@drawable/ic_launcher_monochrome`. Local icon rendering uses
+  `IconGrayscaleRenderer`/`IconRenderMath` `IconVisualStyle` values
+  (`FRAMELESS_AUTO`, `EXTERNAL_PACK`, `NOIR_GLYPH`, `LEGACY_BOXED`,
+  `TEXT_ONLY`) and `IconShape` values (`FRAMELESS`, `CIRCLE`, `SQUIRCLE`,
+  `ROUNDED`), with the 3-tier transparent pipeline and optional pinned shortcuts
+  through `ShortcutPinHelper`; there is no Shizuku themed-icon toggle.
 
 ## Mandatory checks before editing
 
-- Capability gates: check `ApiCapabilities` before API 33+ Photo Picker or
-  themed-icon behavior and before API 33+ predictive back; check
+- Capability gates: check `ApiCapabilities` before API 33+ Photo Picker,
+  `getMonochrome()` native layer extraction, and predictive back; use
+  `supportsNativeMonochromeLayer(sdkInt)` (true at 33+) before Tier 2
+  `AdaptiveIconDrawable.getMonochrome()`, `supportsRenderEffectBlur(sdkInt)`
+  (true at 31+, all live APIs) before `RenderEffect.createBlurEffect`, and
+  `supportsAppCategory(sdkInt)` (true at 26+) before reading
+  `ApplicationInfo.category`. Check
   `requiresEdgeToEdge`/`enforcesLargeScreenResizability` for API 35/36 policies.
   Do not scatter device-model checks; `OemProfile` supplies vendor hints and
   fallbacks with a safe `GENERIC` default.
+- Native monochrome icons: API 33+ uses
+  `AdaptiveIconDrawable.getMonochrome()` only (drop `getBackground()`), optical
+  crop, and tint `#FFFFFF`/`#000000` via `PorterDuff.Mode.SRC_IN`. API 31-32 or
+  null monochrome falls back to Tier 3 foreground/legacy iterative flood-fill
+  knockout in `IconKnockoutMath`; never use recursion or bundle icon-pack assets.
+- RenderEffect and blur: on API 31+ apply
+  `view.setRenderEffect(radius > 0.5f ? RenderEffect.createBlurEffect(radius,
+  radius, Shader.TileMode.CLAMP) : null)`. For real cross-window live wallpaper
+  blur, guard `Window.setBackgroundBlurRadius(Math.round(radiusPx))` behind
+  `WindowManager.isCrossWindowBlurEnabled()` and listen to
+  `addCrossWindowBlurEnabledListener` in `onStart()`/remove in `onStop()`
+  (try/catch cleanup) so devices with blur disabled never crash. Clamp blur
+  radius via `HomeLayoutMath.clampBlurRadius` to 0..32px.
+- Alarm line zero polling: read `AlarmManager.getNextAlarmClock()`, refresh only
+  from a receiver for `AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED` registered
+  in `onStart()` and unregistered in `onStop()`/`onDestroy()`; hide the line when
+  null; never use `Handler.postDelayed` loops or `SCHEDULE_EXACT_ALARM`.
+- Icon pack discovery queries: manifest `queries` declares the standard theme
+  intents (`org.adw.launcher.THEMES`,
+  `org.adw.launcher.icons.ACTION_PICK_ICON`, `com.novalauncher.THEME`,
+  `com.teslacoilsw.launcher.THEME`, `com.anddoes.launcher.THEME`,
+  `com.gau.go.launcherex.theme`, `net.oneplus.launcher.icons.ICONPACK`) and
+  `ginlemon.iconpackstudio` only when live code checks its installed state.
+  `ExternalIconPackLoader` queries those intents, deduplicates packages, skips
+  MonoUI itself, and loads packs via `createPackageContext(pkg, 0)` (never
+  `CONTEXT_INCLUDE_CODE`). Never add `QUERY_ALL_PACKAGES`.
 - Launcher and Home role: resolve current HOME via `RoleManager.isRoleHeld` or
   `PackageManager.resolveActivity(MAIN/HOME)`, request the role with
   `createRequestRoleIntent(ROLE_HOME)` when available, then fall back to
@@ -116,20 +161,24 @@ fallbacks, and troubleshooting.
   results.
 - Security baseline: `app/src/main/AndroidManifest.xml` requests only
   install-time `SET_WALLPAPER`, keeps `allowBackup="false"`, has zero internet,
-  storage, media, Shizuku, Accessibility, tile, or foreground-service
-  permissions, and no privileged shell execution.
+  storage, media, Shizuku, Accessibility, notification-listener, exact-alarm,
+  location, tile, or foreground-service permissions, and no privileged shell
+  execution.
 
 ## References and verification
 
 - `references/api-31-37-matrix.md`: API 31-37 matrix for launcher/ROLE_HOME,
-  predictive back, Photo Picker, themed icons, WallpaperColors hints and static
-  live wallpaper, edge-to-edge, 600dp resizability, OS-owned Monet key facts,
-  live anchors, and `ApiCapabilities` gates.
+  predictive back, Photo Picker, themed icons/getMonochrome, WallpaperColors
+  hints and static live wallpaper, RenderEffect/cross-window blur, AlarmManager
+  next-alarm, app categories, edge-to-edge, 600dp resizability, OS-owned Monet
+  key facts, live anchors, and `ApiCapabilities` gates.
 - `references/oem-quirks.md`: Pixel, Motorola, Samsung One UI, Xiaomi/Redmi/POCO
   HyperOS, OnePlus/OPPO/Realme, Nothing OS, and Vivo/iQOO matrix, manifest query
-  justification, ordered intent fallbacks, and troubleshooting.
-- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (79 tests across
-  six suites, 0 skipped) and `lintRelease` 0 errors / 0 warnings using JDK 17;
+  justification, icon-pack theme intent queries, ordered intent fallbacks,
+  blur/insets troubleshooting, and vendor behavior.
+- Verify JVM behavior with `./gradlew :app:testDebugUnitTest` (at least 120
+  tests across twelve suites, 0 skipped) and `lintRelease` 0 errors / 0 warnings
+  using JDK 17; release APK strictly below 320000 bytes, release AAB built;
   run `.agents/skills/monoui-zero-bloat-java/scripts/check_apk_budget.sh`, the
   Play audit at
   `.agents/skills/play-store-zero-priv-security/scripts/audit_play_safety.sh`,

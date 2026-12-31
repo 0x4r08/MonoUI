@@ -10,7 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-BASELINE_TESTS=79
+BASELINE_TESTS=120
 
 CHECKS=(
     "Unit tests"
@@ -281,8 +281,8 @@ apk_bytes="$(wc -c < "$apk_path" | tr -d '[:space:]')"
 if [[ ! "$apk_bytes" =~ ^[0-9]+$ ]]; then
     fail_gate 2 "could not determine APK byte size" "wc -c returned a non-numeric size"
 fi
-if (( apk_bytes >= 180000 )); then
-    fail_gate 2 "${apk_bytes} bytes at or above 180000" "release APK must stay strictly below 180000 bytes"
+if (( apk_bytes >= 320000 )); then
+    fail_gate 2 "${apk_bytes} bytes at or above 320000" "release APK must stay strictly below 320000 bytes"
 fi
 mark_pass 2 "${apk_bytes} bytes"
 printf 'Release APK: %s bytes\n' "$apk_bytes"

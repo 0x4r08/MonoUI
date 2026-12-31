@@ -58,7 +58,7 @@ adb shell wm density reset
 
 `wm size`/`wm density` trigger a configuration change and recreate the foreground
 Activity. For MonoUI this must exercise `MainActivity` and `MonoHomeActivity`
-recreation and keep studio/launcher state without crashing. Live v1.3.0
+recreation and keep studio/launcher state without crashing. Live v2.0.0
 implements the 600dp centered-column tablet/foldable layout through
 `UiFactory.cappedContentWidth`; this configuration exercises both Activity
 recreation/state preservation and the centered column.
@@ -67,7 +67,7 @@ recreation/state preservation and the centered column.
 
 Calculate width in dp as `pixels / (density / 160)`. `1280x1600` at density `320`
 is `640x800dp` (tablet width). `1080x2400` at density `420` is `411x914dp` (phone).
-On live v1.3.0, this 640dp configuration verifies Activity recreation and state
+On live v2.0.0, this 640dp configuration verifies Activity recreation and state
 preservation and that the content column is capped at 600dp centered
 (600dp = 1200px at density 320; on a wider 2560x1600 profile the column stays
 1200px wide centered with side margins).
@@ -98,7 +98,7 @@ Use a shell `trap` to guarantee both `reset` calls even when assertions fail.
 
 `pm clear com.monoui.app` wipes `monoui_prefs` (favorites, icon style,
 wallpaper filter/style/target/mode, live color seed, and photo URI state) and
-all local state. Use it only for deliberate clean-room tests; Play-safe v1.3.0
+all local state. Use it only for deliberate clean-room tests; Play-safe v2.0.0
 has no runtime permission to re-grant. `am force-stop` preserves local state.
 
 ## 5. Launching Activities

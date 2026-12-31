@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.Settings;
 
 /**
@@ -20,6 +21,7 @@ import android.provider.Settings;
 public final class SystemSettingsNavigator {
 
     public static final int REQUEST_ROLE_HOME = 7101;
+    public static final String ICON_PACK_STUDIO_PACKAGE = "ginlemon.iconpackstudio";
 
     /**
      * Settings public SDK 36 android.jar does not expose ACTION_COLOR_CORRECTION_SETTINGS.
@@ -180,6 +182,60 @@ public final class SystemSettingsNavigator {
             return true;
         }
         return startSafely(context, new Intent(Settings.ACTION_SETTINGS));
+    }
+
+    /** Returns true only when Icon Pack Studio is installed on this device. */
+    @SuppressWarnings("deprecation")
+    public static boolean isIconPackStudioInstalled(Context context) {
+        if (context == null) {
+            return false;
+        }
+        Context application = context.getApplicationContext();
+        Context safe = application != null ? application : context;
+        PackageManager packageManager = safe.getPackageManager();
+        if (packageManager == null) {
+            return false;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    ICON_PACK_STUDIO_PACKAGE, PackageManager.PackageInfoFlags.of(0L));
+            } else {
+                packageManager.getPackageInfo(ICON_PACK_STUDIO_PACKAGE, 0);
+            }
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Opens Icon Pack Studio when installed, otherwise launches the implicit Play
+     * Store market details intent fail-closed without any network permission.
+     */
+    public static boolean openIconPackStudio(Context context) {
+        if (context == null) {
+            return false;
+        }
+        if (isIconPackStudioInstalled(context)) {
+            PackageManager packageManager = context.getPackageManager();
+            if (packageManager != null) {
+                try {
+                    Intent launch = packageManager.getLaunchIntentForPackage(
+                        ICON_PACK_STUDIO_PACKAGE);
+                    if (launch != null && startSafely(context, launch)) {
+                        return true;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Fall through to the Play Store details intent.
+                }
+            }
+        }
+        Intent market = new Intent(Intent.ACTION_VIEW,
+            Uri.parse("market://details?id=" + ICON_PACK_STUDIO_PACKAGE));
+        return startSafely(context, market);
     }
 
     private static boolean canResolve(Context context, Intent intent) {

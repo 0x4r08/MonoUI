@@ -6,7 +6,7 @@ ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../../../.." && pwd)"
 
 APK=""
 ROOT_OVERRIDE=""
-MAX_BYTES=180000
+MAX_BYTES=320000
 FORBIDDEN_DEP_REGEX='androidx\.appcompat|androidx\.activity|androidx\.exifinterface|com\.google\.android\.material|kotlin-stdlib|com\.github\.bumptech\.glide|io\.coil-kt|coil-kt|coil3|com\.google\.code\.gson|(^|[^[:alnum:]_.-])(glide|coil|gson)([^[:alnum:]_.-]|$)|shizuku|rikka'
 GRADLE_DEP_REGEX='(^|[^A-Za-z0-9_])(implementation|api|compileOnly|runtimeOnly)([[:space:]]*\(|[[:space:]]+["'"'"'])'
 RUNTIME_DEP_LINE_REGEX='^[[:space:]]*([|+\\]-+[[:space:]]+[^[:space:]]+|---[[:space:]]+[^[:space:]]+|[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[^[:space:]]+)'
@@ -15,10 +15,10 @@ usage() {
     cat <<'USAGE'
 Usage: check_apk_budget.sh [--apk PATH] [--max-bytes N] [--root DIR]
 
-Checks the MonoUI v1.3.0 release APK byte budget (default 180000 bytes, strictly
-less), zero bundled raster/Kotlin/layout entries, forbidden res/layout
-directories or symlinks, and zero Gradle runtime dependencies. Exit 0 only when
-every check passes.
+Checks the MonoUI v2.0.0 release APK byte budget (default 320000 bytes, strictly
+less; v2.0.0 target 180000-260000 bytes), zero bundled raster/Kotlin/layout
+entries, forbidden res/layout directories or symlinks, and zero Gradle runtime
+dependencies. Exit 0 only when every check passes.
 USAGE
 }
 

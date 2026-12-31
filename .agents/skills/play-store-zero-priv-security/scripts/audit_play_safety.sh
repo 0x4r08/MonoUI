@@ -17,7 +17,7 @@ usage() {
     cat <<'USAGE'
 Usage: audit_play_safety.sh [options]
 
-Fail-closed Play Store zero-privilege audit for MonoUI v1.3.0.
+Fail-closed Play Store zero-privilege audit for MonoUI v2.0.0.
 
 Options:
   --root DIR             Repository root for default path resolution
@@ -30,9 +30,11 @@ Options:
   --aab PATH             Verify an AAB exists and is structurally a release bundle
   -h, --help             Show this help
 
-Checks manifest permissions, allowBackup, forbidden Shizuku/shell source
-patterns, zero runtime Gradle dependencies, and proguard rules. Prints
-violations with file:line and ends with RESULT: PASS or RESULT: FAIL.
+Checks manifest permissions, allowBackup, forbidden source patterns (Shizuku,
+shell execution, CONTEXT_INCLUDE_CODE, notification listener/exact-alarm/
+location/foreground-service permissions, unhardened SAX/DOM XML parsing), zero
+runtime Gradle dependencies, and proguard rules. Prints violations with
+file:line and ends with RESULT: PASS or RESULT: FAIL.
 USAGE
 }
 
@@ -238,6 +240,18 @@ else:
          re.compile(r"runtime\s*\.\s*getruntime\s*\(\s*\)\s*\.\s*exec\s*\(", re.IGNORECASE)),
         ("Runtime.exec shell execution",
          re.compile(r"runtime\s*\.\s*exec\s*\(", re.IGNORECASE)),
+        ("CONTEXT_INCLUDE_CODE flag reference",
+         re.compile(r"context_include_code", re.IGNORECASE)),
+        ("BIND_NOTIFICATION_LISTENER_SERVICE reference",
+         re.compile(r"bind_notification_listener_service", re.IGNORECASE)),
+        ("SCHEDULE_EXACT_ALARM reference",
+         re.compile(r"schedule_exact_alarm", re.IGNORECASE)),
+        ("ACCESS_COARSE_LOCATION reference",
+         re.compile(r"access_coarse_location", re.IGNORECASE)),
+        ("ACCESS_FINE_LOCATION reference",
+         re.compile(r"access_fine_location", re.IGNORECASE)),
+        ("FOREGROUND_SERVICE reference",
+         re.compile(r"foreground[_\s-]*service", re.IGNORECASE)),
     ]
     for path in files:
         try:
@@ -260,6 +274,30 @@ else:
                     snippet = snippet[:117] + "..."
                 violation("%s:%d: forbidden source pattern (%s): %s" % (
                     path, lineno, label, snippet))
+        if path.endswith(".java"):
+            xml_hardening_checks = (
+                (
+                    "SAXParserFactory.newInstance",
+                    re.compile(r"saxparserfactory\s*\.\s*newinstance\s*\(",
+                               re.IGNORECASE),
+                ),
+                (
+                    "DocumentBuilderFactory.newInstance",
+                    re.compile(r"documentbuilderfactory\s*\.\s*newinstance\s*\(",
+                               re.IGNORECASE),
+                ),
+            )
+            for factory_label, factory_pattern in xml_hardening_checks:
+                factory_match = factory_pattern.search(content_lines)
+                if not factory_match:
+                    continue
+                if ("disallow-doctype-decl" not in content_lines
+                        or "FEATURE_SECURE_PROCESSING" not in content_lines):
+                    lineno = line_for(content_lines, factory_match.start())
+                    violation(
+                        "%s:%d: unhardened XML parsing (%s requires both "
+                        "disallow-doctype-decl and FEATURE_SECURE_PROCESSING)" % (
+                            path, lineno, factory_label))
 
 # ---------------------------------------------------------------------------
 # Manifest audit: exact android namespace, only SET_WALLPAPER, allowBackup.
@@ -358,7 +396,7 @@ else:
         gradle_clean = "\n".join(gradle_lines)
 
         if re.search(r"\baidl\s*=\s*true\b", gradle_clean):
-            violation("%s:1: aidl must be false or absent in v1.3.0" % gradle_path)
+            violation("%s:1: aidl must be false or absent in v2.0.0" % gradle_path)
         elif re.search(r"\baidl\b", gradle_clean) and not re.search(
                 r"\baidl\s*=\s*false\b", gradle_clean):
             violation("%s:1: aidl must be explicitly false or absent" % gradle_path)

@@ -47,7 +47,7 @@ Adapted from skydoves `android-testing-skills` `adb/control/injecting-input-and-
 | `wm dismiss-keyguard` | Dismiss insecure keyguard |
 | `wm user-rotation lock 0` | Lock rotation (0/1/2/3 = 0/90/180/270 degrees) |
 
-Width in dp = width px / (density / 160). Live MonoUI v1.3.0 centers a content
+Width in dp = width px / (density / 160). Live MonoUI v2.0.0 centers a content
 column capped at 600dp on tablets/foldables (600dp or wider) through
 `UiFactory.cappedContentWidth` in both MainActivity and MonoHomeActivity; verify
 with UI hierarchy bounds after a wide `wm size`/`wm density` override and reset

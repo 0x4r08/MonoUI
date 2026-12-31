@@ -82,7 +82,7 @@ public final class ShortcutPinHelper {
         }
         final Context context = safeContext;
         final IconRenderMath.IconVisualStyle safeStyle =
-            style != null ? style : IconRenderMath.IconVisualStyle.MONO_LIGHT;
+            style != null ? style : IconRenderMath.IconVisualStyle.FRAMELESS_AUTO;
         ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "monoui-shortcut-pin");
             thread.setDaemon(true);
@@ -96,8 +96,15 @@ public final class ShortcutPinHelper {
                 try {
                     float density = context.getResources().getDisplayMetrics().density;
                     int iconPx = IconRenderMath.computeIconPixelSize(density, SHORTCUT_ICON_DP);
+                    MonoPreferences preferences = new MonoPreferences(context);
                     bitmap = IconGrayscaleRenderer.renderForShortcut(
-                        context, app, safeStyle, iconPx);
+                        context, app, safeStyle,
+                        preferences.getIconShape(),
+                        preferences.getSelectedIconPackPackage(),
+                        preferences.getForceMonoOnPack(),
+                        preferences.getIconScalePercent(),
+                        IconGrayscaleRenderer.TINT_WHITE,
+                        iconPx);
                     if (bitmap == null) {
                         earlyResult = PinResult.failure("Could not render shortcut icon");
                     } else {

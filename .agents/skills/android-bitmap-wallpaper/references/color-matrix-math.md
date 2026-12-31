@@ -1,12 +1,13 @@
 # ColorMatrix, Crop, Sampling, Noise, Icon, and Live Wallpaper Math Reference
 
-Normative math contract for MonoUI v1.3.0's live Wallpaper Studio, icon
-grayscale renderer, and static live wallpaper
+Normative math contract for MonoUI v2.0.0's live Wallpaper Studio, 3-tier
+frameless icon renderer, knockout/optical helpers, and static live wallpaper
 (`WallpaperMath`, `WallpaperEngine`, `WallpaperSectionView`, `PreviewCard`,
-`IconGrayscaleRenderer`, `IconRenderMath`, `MonoLiveWallpaperService`). Any
-bitmap path in app code must follow these formulas and the live `ColorMath`
-Rec.601 weights; unit tests lock them in `WallpaperMathTest` and
-`IconRenderMathTest`.
+`IconGrayscaleRenderer`, `IconRenderMath`, `ExternalIconPackLoader`,
+`AppFilterParser`, `IconKnockoutMath`, `MonoLiveWallpaperService`). Any bitmap
+path in app code must follow these formulas and the live `ColorMath` Rec.601
+weights; unit tests lock them in `WallpaperMathTest`, `IconRenderMathTest`,
+`AppFilterParserTest`, and `IconKnockoutMathTest`.
 
 ## 1. Rec.601 luminance
 
@@ -136,10 +137,10 @@ paint.setColorFilter(new ColorMatrixColorFilter(matrix));
 - Keep bitmap `Config.ARGB_8888` and software-backed for any later pixel pass.
 - `WallpaperMath.buildGrayscaleColorMatrix` returns a cloned 20-float array for
   `TRUE_GRAYSCALE`, `NOIR_HIGH_CONTRAST`, `OLED_DIMMED`, and `SOFT_MATTE`;
-  `IconGrayscaleRenderer` applies the same matrices to icon drawables via
-  `ColorMatrixColorFilter` (`MONO_LIGHT`/`TEXT_ONLY` use TRUE_GRAYSCALE,
-  `MONO_DARK` uses TRUE_GRAYSCALE on a dark plate, `MONO_NOIR` uses
-  NOIR_HIGH_CONTRAST on a noir plate).
+  `IconGrayscaleRenderer` applies the same matrices for `LEGACY_BOXED`/plate
+  styles and any "Force B&W on Pack" pass, while default monochrome tiers use
+  pure glyph tinting with `PorterDuff.Mode.SRC_IN` rather than mutating crisp
+  white monochrome pack pixels.
 - If a recipe changes, update constants, tests, and live docs in one change.
 
 ## 3. Center-crop invariants
@@ -364,8 +365,13 @@ primary, secondary, tertiary, dark-background flag):
   muted blue; color changes often apply after screen off/on. This caveat is
   surfaced through `OemProfile.getLiveWallpaperColorNote`.
 
-## 7. Icon grayscale renderer and math contracts
+## 7. 3-tier transparent icon pipeline and math contracts (v2.0.0)
 
+- `IconRenderMath.IconVisualStyle` values: `FRAMELESS_AUTO` (default),
+  `EXTERNAL_PACK`, `NOIR_GLYPH`, `LEGACY_BOXED`, `TEXT_ONLY`; parse null-safe
+  and case-insensitive with `FRAMELESS_AUTO` fallback. `IconRenderMath.IconShape`
+  values: `FRAMELESS` (default, unclipped transparent), `CIRCLE`, `SQUIRCLE`,
+  `ROUNDED`.
 - `IconRenderMath.computeIconPixelSize(float density, float targetDp)` rejects
   non-finite/non-positive inputs with `IllegalArgumentException`; otherwise
   returns `round(targetDp * density)` clamped to 48..192px (`MIN_ICON_PX = 48`,
@@ -374,32 +380,75 @@ primary, secondary, tertiary, dark-background flag):
   `maxHeap / 24` clamped to 2 MB..8 MB; non-positive heap returns the 2 MB
   minimum. `computeIconByteCount(width, height)` accounts positive ARGB_8888
   bytes as `width * height * 4`, overflow-safe and at least 1.
-- `IconRenderMath.buildShortcutId(String componentKey)` returns
-  `mono_pin_` + sanitized trimmed component key (alphanumeric/underscore only,
-  fallback `app`) + `_` + 8 lowercase hex chars of 32-bit FNV-1a over the full
-  untrimmed UTF-8 component key; total length is capped at 64 characters by
-  truncating the sanitized prefix. Same key yields same id; different keys
-  sharing long prefixes (or differing only in whitespace/unsafe characters)
-  diverge because the hash uses the full original key.
+- `IconRenderMath.buildShortcutId(String componentKey)` returns `mono_pin_` +
+  sanitized trimmed component key (alphanumeric/underscore only, fallback `app`)
+  + `_` + 8 lowercase hex chars of 32-bit FNV-1a over the full untrimmed UTF-8
+  component key; total length capped at 64 characters by truncating the
+  sanitized prefix. Same key yields same id; keys differing only in whitespace/
+  unsafe characters diverge because the hash uses the full original key.
 - `IconRenderMath.selectBadgeForeground(plateArgb)` returns `0xFF000000` on
   light plates and `0xFFFFFFFF` on dark plates via `ColorMath.isLightColor`.
 - `IconRenderMath.buildFallbackInitial(label)` skips leading whitespace/control
   code points, uppercase-maps the first printable code point, preserves full
   surrogate pairs for emoji without splitting UTF-16 halves, and returns `?`
   for null/blank/control-only labels.
-- `IconGrayscaleRenderer` renders icons as `ARGB_8888` tiles with rounded plate
-  radius `px * 0.22`; styles `MONO_LIGHT`, `MONO_DARK`, `MONO_NOIR`,
-  `TEXT_ONLY` use plate colors `0xFFF0F0F0`/`0xFFD0D0D0`,
-  `0xFF141414`/`0xFF2E2E2E`, `0xFF060606`/`0xFF3A3A3A`, and
-  `0xFFF0F0F0` with a centered initial for `TEXT_ONLY`. Icon drawables are
-  mutated, filtered with the matching ColorMatrix preset, inset by 18% (14% for
-  noir), and clipped to the rounded plate.
-- Cache key format is componentKey + `|` + style name + `|` + px; `LruCache`
-  sizeOf uses pixel bytes. Off-main render and pending-callback deduplication
-  ensure one background job per key; destroyed callbacks are dropped.
-  `evictCache` calls `evictAll` without recycling; `shutdown` sets destroyed,
-  shuts down executor, clears pending, evicts; `onTrimMemory` evicts at UI
-  hidden or level 10+. Callers must clear view image references before evicting.
+- Tier 1 (`EXTERNAL_PACK` or active pack in `FRAMELESS_AUTO`):
+  `ExternalIconPackLoader` discovers installed packs via declared theme intents,
+  dedupes by package, skips MonoUI itself, and opens each pack with
+  `createPackageContext(pkg, 0)` only (NEVER `CONTEXT_INCLUDE_CODE`). It loads
+  `appfilter.xml` from `res/xml/` via `XmlPullParser` feeding
+  `AppFilterParser.AppFilterBuilder`, falling back to `res/raw/` or `assets/`
+  through `AppFilterParser.parseXmlStream`. `AppFilterParser` is XXE-hardened
+  (disallow-doctype-decl, FEATURE_SECURE_PROCESSING, external entities off,
+  bounded pre-scan fallback), caps stream at 2 MB and items at 30000, validates
+  drawable names to at most 128 chars matching identifier rules, normalizes
+  `ComponentInfo{pkg/.Cls}` shorthand, and clamps scale to 0.4..1.3 (default
+  1.0). Lookup order: dynamic calendar day (`dayOfMonth` with prefix), exact
+  component, package fallback. `iconback`/`iconmask`/`iconupon` fallback is
+  seeded deterministically by `componentKey.hashCode()`. Drawables resolve via
+  `getIdentifier` + `getDrawableForDensity`/`getDrawable` inside try/catch for
+  `NameNotFoundException`, `Resources.NotFoundException`, `SecurityException`,
+  `OutOfMemoryError`. Pack updates/uninstalls invalidate cached data and fall
+  back to `FRAMELESS_AUTO` without losing slots. Never bundle third-party pack
+  assets (Icon Pack Studio exports are personal-use only).
+- Tier 2 (API 33+ and `supportsNativeMonochromeLayer`): inspect
+  `AdaptiveIconDrawable`; when `getMonochrome()` is non-null, render it ONLY,
+  discard `getBackground()` completely, measure opaque bounds, optically crop/
+  scale, and tint pure `#FFFFFF` (or `#000000` on light wallpaper seeds) with
+  `PorterDuff.Mode.SRC_IN`.
+- Tier 3 (all APIs 31-37, or null Tier 2, or legacy drawable): adaptive icons
+  render `getForeground()` ONLY (discard background); legacy icons render full
+  drawable. `IconKnockoutMath.sampleCornerPlateColor(pixels, w, h)` samples the
+  four corners plus edge midpoints of a band `Math.max(1, Math.min(w, h) / 14)`,
+  finds the dominant opaque cluster (alpha >= 180), returns
+  `int[]{r, g, b, confidencePercent}`, and returns confidence 0 when corners are
+  already transparent (never knock out a frameless icon). With confidence, run
+  `knockoutBackgroundToAlpha(pixels, w, h, bgR, bgG, bgB, threshold,
+  featherRange)`: iterative edge-connected perimeter flood fill (queue or stack,
+  NEVER recursive DFS) removing plate pixels whose RGB Euclidean distance to the
+  plate color is within threshold+featherRange, protecting interior enclosed
+  details, with smooth alpha feathering (alpha 0 at threshold to original alpha
+  at threshold+featherRange). Then `convertToMonochromeGlyph(pixels, w, h,
+  glyphRgb, highContrast)` maps each alpha>0 pixel through Rec.601 luminance
+  (`0.299*r + 0.587*g + 0.114*b`) into a crisp alpha-masked glyph keeping
+  glyphRgb pure (white or black), preserving smooth source-alpha antialiasing,
+  and optionally applying an S-curve contrast threshold for noir mode.
+  `computeOpaqueBoundingBox(pixels, w, h, alphaMin)` returns
+  `[left, top, right, bottom]` of pixels with alpha >= alphaMin (full bounds if
+  empty). `computeOpticalDrawScale(contentW, contentH, targetBoxPx, userScale)`
+  computes an aspect-preserving scale clamped 0.5..3.0 so the visible glyph
+  fills about 76%-84% of the icon slot, adjusted by user icon scale.
+- `LEGACY_BOXED` keeps the old soft monochrome plate look explicitly:
+  `ARGB_8888` tiles clipped to a rounded plate, drawable filtered by the
+  matching ColorMatrix preset, inset and shaded; `TEXT_ONLY` draws a centered
+  fallback initial. Never use the boxed plate for default `FRAMELESS_AUTO`.
+- Renderer lifecycle: `IconGrayscaleRenderer` renders off-main on a bounded
+  2-thread executor shut down on destroy, dedupes pending callbacks, uses a
+  heap-budgeted `LruCache` with 4 bytes per ARGB pixel, cache key
+  `componentKey|style|packPkg|tintRgb|shape|iconPx|dayOfMonth`, never recycles
+  cached or attached bitmaps, clears ImageView bindings before evicting on
+  `onTrimMemory`/hide/critical, and `renderForShortcut` returns a caller-owned
+  fresh bitmap and throws if called on the main looper.
 
 ## 8. Live wallpaper static render and atomic photo export
 
@@ -423,5 +472,7 @@ primary, secondary, tertiary, dark-background flag):
 - `WallpaperEngine.clearLiveWallpaperPhoto(Context)` deletes both target and
   temp files and switches `MonoPreferences` back to procedural mode.
 - No live wallpaper or icon path writes System settings or theme JSON. Live
-  `WallpaperEngine`, `WallpaperMath`, and `MonoLiveWallpaperService` remain
-  zero-privilege and zero-runtime-dependency.
+  `WallpaperEngine`, `WallpaperMath`, `ExternalIconPackLoader`,
+  `IconGrayscaleRenderer`, and `MonoLiveWallpaperService` remain zero-privilege
+  and zero-runtime-dependency; never pass `CONTEXT_INCLUDE_CODE` to
+  `createPackageContext`.

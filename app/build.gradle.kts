@@ -139,6 +139,9 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = true
+        // v2.0.0 releases deliberately pin targetSdk = 36 (Android 16 Play requirement)
+        // even when an API 37 preview platform is installed in the local SDK.
+        disable += "OldTargetApi"
     }
 }
 

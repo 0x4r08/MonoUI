@@ -1,6 +1,6 @@
 ---
 name: installing-and-managing-apps
-description: "Use this skill to install, inspect, reset, and manage Android apps via `adb install` and `pm`: `-r`, `-d`, `-t`, `-g`, `adb install-multiple`, `pm clear`, `pm list packages`, `pm grant`/`pm revoke` for apps with runtime permissions, and package inspection. Use for Play-safe MonoUI v1.3.0 release APK/AAB installs, SET_WALLPAPER-only permission inspection, and hermetic monoui_prefs resets; Do NOT use for UI input or gesture automation, logcat capture, or editing app code."
+description: "Use this skill to install, inspect, reset, and manage Android apps via `adb install` and `pm`: `-r`, `-d`, `-t`, `-g`, `adb install-multiple`, `pm clear`, `pm list packages`, `pm grant`/`pm revoke` for apps with runtime permissions, and package inspection. Use for Play-safe MonoUI v2.0.0 release APK/AAB installs, SET_WALLPAPER-only permission inspection, and hermetic monoui_prefs resets; Do NOT use for UI input or gesture automation, logcat capture, or editing app code."
 ---
 
 # Installing and Managing Apps (skydoves upstream, adapted)
@@ -31,7 +31,7 @@ adb install-multiple -r base.apk split_arm64.apk # split APK set
 ```
 
 Always pass `-r` in repeatable CI runs; without it `INSTALL_FAILED_ALREADY_EXISTS`.
-`-g` grants runtime permissions for apps that declare them. MonoUI v1.3.0 is
+`-g` grants runtime permissions for apps that declare them. MonoUI v2.0.0 is
 Play-safe and declares only the install-time `SET_WALLPAPER` permission, so it
 has no runtime permission dialog and needs no ADB permission grants.
 
@@ -42,11 +42,11 @@ adb shell dumpsys package com.monoui.app | grep -A4 "requested permissions"
 adb shell dumpsys package com.monoui.app | grep -A2 SET_WALLPAPER
 ```
 
-A healthy v1.3.0 install lists only `android.permission.SET_WALLPAPER`.
+A healthy v2.0.0 install lists only `android.permission.SET_WALLPAPER`.
 There is no Shizuku service, no privileged settings permission, and no ADB
 permission grant step. For generic apps that do declare runtime permissions,
 `adb shell pm grant PKG PERMISSION` and `adb shell pm revoke PKG PERMISSION` are
-the standard host-side tools; for MonoUI v1.3.0 they are unnecessary and must
+the standard host-side tools; for MonoUI v2.0.0 they are unnecessary and must
 not be used as a QA workaround.
 
 ## 3. Reset state correctly
@@ -57,10 +57,12 @@ not be used as a QA workaround.
 | `adb shell pm clear com.monoui.app` | Yes | Wiped |
 | `adb shell cmd activity stop-app com.monoui.app` | Yes | Preserved |
 
-`pm clear` wipes MonoUI's `monoui_prefs` SharedPreferences, including favorites,
-icon style, wallpaper filter/style/target/mode, live color seed, and saved
-photo URI state. Use it only for deliberate clean-room tests; prefer
-`am force-stop` when you want a cold launch with state intact.
+`pm clear` wipes MonoUI's `monoui_prefs` SharedPreferences, including slots,
+folders, widget stacks, custom categories, hidden keys, PIN hash/lockout state,
+icon pack/style/shape/scale settings, layout/blur/immersive/gesture settings,
+wallpaper filter/style/target/mode, live color seed, and saved photo URI state.
+Use it only for deliberate clean-room tests; prefer `am force-stop` when you
+want a cold launch with state intact.
 
 ## 4. Inspect installed packages
 
@@ -101,7 +103,7 @@ adb shell pm uninstall --user 0 com.monoui.app
 Platform Tools 23+ treats `adb shell` arguments like `ssh(1)`: quote twice when
 passing spaces or metacharacters. Example: `adb shell setprop key "'two words'"`.
 
-## 8. Deterministic MonoUI v1.3.0 QA sequence
+## 8. Deterministic MonoUI v2.0.0 QA sequence
 
 ```bash
 adb install -r app/build/outputs/apk/release/app-release.apk
@@ -112,7 +114,7 @@ adb shell am force-stop com.monoui.app
 adb shell am start -W -n com.monoui.app/.MonoHomeActivity
 ```
 
-`scripts/verify_device.sh` is device-agnostic and Play-safe v1.3.0:
+`scripts/verify_device.sh` is device-agnostic and Play-safe v2.0.0:
 it prints the device manufacturer/model/API and asserts API >= 31, verifies
 only install-time `SET_WALLPAPER` permission and forbidden-permission absence,
 confirms there is no Shizuku and no ADB permission grants, cold launches
